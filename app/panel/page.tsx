@@ -88,7 +88,13 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
     { k: "RIT enviadas hoy", v: enviadas, sub: `${hoy.rits.toLocaleString("es-CL")} con fecha de hoy` },
     { k: "RIT en el período", v: st.rits },
     { k: "Actividades registradas", v: st.actividades },
-    { k: "Actividades no preparadas", v: `${st.noPreparadas}`, sub: `${pctNo}% del total`, alerta: st.noPreparadas > 0 },
+    { k: "Actividades con requisito NO", v: `${st.noPreparadas}`, sub: `${pctNo}% del total`, alerta: st.noPreparadas > 0 },
+    {
+      k: "Controles verificados en terreno",
+      v: st.verificacion.filas ? `${Math.round(((st.verificacion.si + st.verificacion.no) / st.verificacion.filas) * 100)}%` : "–",
+      sub: `${st.verificacion.si.toLocaleString("es-CL")} SÍ · ${st.verificacion.no.toLocaleString("es-CL")} NO · ${st.verificacion.ritsVerificadas.toLocaleString("es-CL")} RIT`,
+      alerta: st.verificacion.no > 0,
+    },
     { k: "Personas en RIT", v: st.asistentes },
     { k: "EECC con RIT", v: st.eecc },
   ];
@@ -139,7 +145,7 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
         </div>
       </form>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
         {kpis.map((k) => (
           <div key={k.k} className={`card ${k.alerta ? "ring-2 ring-naranjo" : ""}`}>
             <p className="text-xs font-semibold text-grafito-medio">{k.k}</p>
@@ -174,12 +180,29 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
           <GraficoOrigen datos={st.porOrigen} />
         </section>
         <section className="card">
-          <h2 className="section-title mb-1">Actividades no preparadas</h2>
-          <p className="mb-3 text-xs text-grafito-medio">Actividades en que se respondió NO a cada ítem de preparación</p>
+          <h2 className="section-title mb-1">Revisión de requisitos</h2>
+          <p className="mb-3 text-xs text-grafito-medio">Actividades en que se respondió NO a cada requisito</p>
           <GraficoPreparacion datos={st.preparacion} actividades={st.actividades} />
         </section>
       </div>
 
+
+      <section className="card mb-5">
+        <h2 className="section-title mb-1">Condiciones de los trabajadores y el entorno</h2>
+        <p className="mb-3 text-xs text-grafito-medio">RIT que respondieron NO en cada pregunta de la cartilla SIGO-F-076</p>
+        <ul className="space-y-1.5">
+          {st.condiciones.map((c, k) => {
+            const pct = c.respondidas ? (c.no / c.respondidas) * 100 : 0;
+            return (
+              <li key={c.key} className="grid grid-cols-[minmax(0,1fr)_120px_90px] items-center gap-3 text-sm">
+                <span className="truncate" title={c.texto}><b className="text-naranjo-oscuro">{k + 1}.</b> {c.texto}</span>
+                <span className="h-3 rounded-sm bg-grafito-claro"><span className="block h-3 rounded-sm bg-naranjo" style={{ width: `${Math.max(pct, c.no ? 3 : 0)}%` }} /></span>
+                <span className="text-right tabular-nums"><b>{c.no.toLocaleString("es-CL")}</b> NO <span className="text-xs text-grafito-medio">({pct.toFixed(1)}%)</span></span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
 
       <section className="card mb-5">
         <h2 className="section-title mb-1">RIT por hora de envío</h2>
@@ -204,7 +227,7 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
           )}
           {sinRf > 0 && (
             <p className="mt-3 border-t border-grafito-linea pt-2 text-xs text-grafito-medio">
-              <b className="text-grafito">N/A · {RF_NA_NOMBRE}</b>: {sinRf.toLocaleString("es-CL")} RIT
+              <b className="text-grafito">{RF_NA_NOMBRE} (sin RF)</b>: {sinRf.toLocaleString("es-CL")} RIT
             </p>
           )}
         </section>
@@ -288,7 +311,7 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
                   <td className="pr-3">{r.supervisor}</td>
                   <td className="pr-3 text-right tabular-nums">{r.nAsistentes}</td>
                   <td className="pr-3 text-right tabular-nums">{r.actividades}{r.noPreparadas > 0 && <span className="ml-1 rounded bg-naranjo px-1 text-xs font-bold text-white" title="Actividades no preparadas">{r.noPreparadas} NO</span>}</td>
-                  <td className="pr-3 text-xs">{r.rfs.join(" · ")}</td>
+                  <td className="pr-3 text-xs">{r.rfs.map((c) => (c === RF_NA ? "Otros" : c)).join(" · ")}</td>
                   <td><Link href={`/rit/${r.id}`} className="font-semibold text-naranjo-oscuro underline">Ver</Link></td>
                 </tr>
               ))}
