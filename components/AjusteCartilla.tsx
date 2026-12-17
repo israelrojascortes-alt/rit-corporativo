@@ -16,9 +16,8 @@ const usarEfecto = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** Prueba combinaciones de recuadros en blanco y tamaño de letra hasta que la cartilla entre en el alto dado. */
 function ajustar(art: HTMLElement, limite: number) {
-  // Solo la hoja 1 (identificación, condiciones y actividades) debe caber en una página; la hoja 2 va aparte.
-  const hoja = art.querySelector<HTMLElement>('[data-hoja="1"]') ?? art;
-  const cabe = () => hoja.offsetHeight <= limite; // offsetHeight ignora los transform de la vista previa y del proyector.
+  // Cada hoja se ajusta por separado para caber en su página.
+  const cabe = () => art.offsetHeight <= limite; // offsetHeight ignora los transform de la vista previa y del proyector.
 
   const escala = (e: number) => {
     art.style.setProperty("--e", String(e));
@@ -52,7 +51,7 @@ export function AjusteCartilla({ altoMm = ALTO_HOJA_MM }: { altoMm?: number }) {
   const primera = useRef(true);
 
   usarEfecto(() => {
-    const art = ancla.current?.closest("article");
+    const art = ancla.current?.closest("[data-ajuste]") ?? ancla.current?.closest("article");
     if (!(art instanceof HTMLElement)) return;
     const limite = altoMm * MM;
     // Al imprimir la cartilla se ajusta de inmediato; en la vista previa, al parar de escribir.

@@ -1,12 +1,11 @@
 /* eslint-disable @next/next/no-img-element */
 import type { CSSProperties } from "react";
 import { AjusteCartilla } from "./AjusteCartilla";
-import { RF_BY_CODE, RF_NA, RF_NA_NOMBRE, etiquetaRf, textoControl } from "@/lib/rf";
+import { RF, RF_BY_CODE, RF_NA, RF_NA_NOMBRE, etiquetaRf, textoControl } from "@/lib/rf";
 import {
   CONDICIONES,
   ETIQUETA_PREP,
   ITEMS_PREPARACION,
-  MAX_ACTIVIDADES_POR_TURNO,
   type CondicionKey,
   type ItemKey,
   type RespuestaPrep,
@@ -62,16 +61,30 @@ const FILAS_REQ: ({ key: ItemKey; label: string; na: boolean } | { key: "codigo"
   ...ITEMS_PREPARACION.slice(2),
 ];
 
-/** Filas que ocupa la tabla de actividades: cada actividad usa al menos las 7 filas de requisitos. */
-export const filasCartilla = (actividades: { analisis: unknown[] }[]) =>
-  Array.from({ length: MAX_ACTIVIDADES_POR_TURNO }, (_, k) => Math.max(FILAS_REQ.length, actividades[k]?.analisis.length ?? 0)).reduce((a, b) => a + b, 0);
+/** Actividades en la hoja 1 (junto a identificación y condiciones) y en cada hoja de continuación. */
+export const ACT_HOJA1 = 4;
+export const ACT_POR_HOJA = 6;
+/** Firmas en la hoja de mejoras y en cada hoja adicional de asistentes. */
+export const FIRMAS_HOJA = 24;
+export const FIRMAS_POR_HOJA = 40;
+
+/** Filas que ocupan las actividades dadas: cada actividad usa al menos las 7 filas de requisitos. */
+export const filasCartilla = (actividades: ({ analisis: unknown[] } | undefined)[]) =>
+  actividades.map((a) => Math.max(FILAS_REQ.length, a?.analisis.length ?? 0)).reduce((a, b) => a + b, 0);
 
 /** Escala inicial según el número de filas; AjusteCartilla la corrige midiendo el alto real. */
 export function escalaCartilla(filas: number) {
-  if (filas <= 21) return 1;
-  if (filas <= 35) return 0.8;
+  if (filas <= 28) return 1;
+  if (filas <= 42) return 0.8;
   return 0.64;
 }
+
+/** Reparte una lista en trozos: el primero de `primero` elementos y el resto de `resto`. */
+const trozos = <T,>(l: T[], primero: number, resto: number): T[][] => {
+  const out: T[][] = [l.slice(0, primero)];
+  for (let i = primero; i < l.length; i += resto) out.push(l.slice(i, i + resto));
+  return out;
+};
 
 /** Casilla de verificación. Con `escala` sigue el tamaño reducido de la tabla de actividades. */
 const Box = ({ on, escala = false }: { on?: boolean | null; escala?: boolean }) => (
@@ -102,12 +115,16 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
   const td = "border border-[#BDBDBD] px-[1.2mm] align-middle";
   const th = "border border-[#BDBDBD] bg-grafito px-[1mm] py-[0.8mm] text-center font-bold text-white";
   const turno = rit.turno || "";
-  const e = escalaCartilla(filasCartilla(rit.actividades));
   const asistentes = rit.asistentes ?? [];
-  const cupos = Math.max(24, asistentes.length + (asistentes.length % 2));
-  const rfTurno = rit.rfs.filter(Boolean);
+  // Hoja 1 lleva hasta 4 actividades (con recuadros en blanco para escribir a mano); las demás van en hojas de continuación.
+  const nAct = rit.actividades.length;
+  const gruposAct = trozos(Array.from({ length: Math.max(ACT_HOJA1, nAct) }, (_, k) => k), ACT_HOJA1, ACT_POR_HOJA);
+  // Firmas: 24 en la hoja de mejoras; si hay más, se agregan hojas de asistentes.
+  const gruposFirmas = trozos(asistentes.map((_, i) => i), FIRMAS_HOJA, FIRMAS_POR_HOJA);
+  const totalHojas = gruposAct.length + gruposFirmas.length;
+  const hojaFirmas = gruposAct.length + 1;
 
-  const Encabezado = ({ hoja }: { hoja: number }) => (
+  const Encabezado = ({ hoja, titulo }: { hoja: number; titulo?: string }) => (
     <>
       <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-[4mm] border-b-[0.5mm] border-grafito px-[7mm] pb-[2mm] pt-[3mm]">
         <div className="flex items-center gap-[3mm]">
@@ -122,7 +139,8 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
           <h1 className="text-[5.6mm] font-bold tracking-wide text-grafito">REUNIÓN DE INICIO DE TURNO (RIT)</h1>
           <p className="text-[2.6mm] text-grafito-medio">
             {rit.id ? `RIT N.º ${rit.id}${rit.creadoEn ? ` · enviada ${fechaHoraCL(rit.creadoEn)}` : ""}` : borrador ? "Vista previa · aún no enviada" : ""}
-            {hoja === 2 ? " · Hoja 2 de 2" : ""}
+            {totalHojas > 1 ? ` · Hoja ${hoja} de ${totalHojas}` : ""}
+            {titulo ? ` · ${titulo}` : ""}
           </p>
         </div>
         <table className="justify-self-end border-collapse text-[2.4mm]">
@@ -153,85 +171,24 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
     </footer>
   );
 
-  return (
-    <article
-      data-cartilla
-      style={{ "--e": e, "--a": e < 1 ? 1 : 0 } as CSSProperties}
-      className="relative w-[406mm] bg-white text-[2.75mm] leading-tight text-[#2B2B2B] print:w-full"
-    >
-      <AjusteCartilla />
-      {/* ───────────── Hoja 1: identificación, condiciones y actividades ───────────── */}
-      <div data-hoja="1">
-        <Encabezado hoja={1} />
-        <div className="space-y-[calc(2.6mm-1mm*var(--a))] px-[7mm] py-[calc(2.6mm-1mm*var(--a))]">
-          {/* Identificación */}
-          <table className="w-full table-fixed border-collapse">
-            <tbody>
-              {[
-                [["Centro de trabajo", rit.centroTrabajo, "centroTrabajo"], ["Gerencia / Suptcia.", [rit.gerencia, rit.superintendencia].filter(Boolean).join(" · "), "gerencia superintendencia"], ["Empresa", rit.eecc, "eecc"], ["N.º de contrato", [rit.nContrato, rit.nombreContrato].filter(Boolean).join(" · "), "nContrato nombreContrato"]],
-                [["Fecha", fechaLarga(rit.fecha), "fecha"], ["Área / Lugar de trabajo", rit.area, "area"], ["Nombre supervisor o líder de cuadrilla", rit.supervisor, "supervisor"], ["Turno", turno, "turno"]],
-                [["N.º de asistentes", rit.nAsistentes ? String(rit.nAsistentes) : "", "nAsistentes"], ["Nombre trabajador que dirige la RIT", rit.liderRit ?? "", "liderRit"], ["Día de turno", rit.diaTurno ? `Día ${rit.diaTurno} de ${rit.diasTurno || "__"} días de turno` : "Día ____ de ____ días de turno", "diaTurno"], ["Firma supervisor", "", "firmaSupervisor"]],
-              ].map((row, i) => (
-                <tr key={i}>
-                  {row.map(([k, v, key]) => (
-                    <td key={k} data-k={key} className={`${td} h-[calc(6mm-1.2mm*var(--a))]`}>
-                      <b className="text-grafito">{k}:</b>{" "}
-                      {key === "firmaSupervisor" ? (
-                        rit.firmaSupervisor ? <img src={rit.firmaSupervisor} alt="Firma del supervisor" className="inline h-[calc(6mm-1.4mm*var(--a))] align-middle" /> : null
-                      ) : (
-                        v
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+  /** Hoja A3: cada una tiene su propia escala de letra, que AjusteCartilla corrige para que quepa en una página. */
+  const Hoja = ({ n, filas, children }: { n: number; filas: number; children: React.ReactNode }) => {
+    const e = escalaCartilla(filas);
+    return (
+      <div
+        data-hoja={n}
+        data-ajuste
+        style={{ "--e": e, "--a": e < 1 ? 1 : 0 } as CSSProperties}
+        className={n > 1 ? "mt-[10mm] border-t-[1mm] border-dashed border-grafito-linea pt-[6mm] print:mt-0 print:break-before-page print:border-0 print:pt-0" : ""}
+      >
+        <AjusteCartilla />
+        {children}
+      </div>
+    );
+  };
 
-          {/* Condiciones de los trabajadores y el entorno */}
-          <div data-z="cond">
-            <p className="mb-[0.8mm] font-bold tracking-wide text-grafito">
-              <span className="mr-[1.5mm] inline-block h-[2.4mm] w-[2.4mm] bg-naranjo" />
-              CONDICIONES DE LOS TRABAJADORES Y EL ENTORNO
-            </p>
-            <table className="w-full table-fixed border-collapse">
-              <colgroup><col /><col className="w-[30mm]" /><col /><col className="w-[30mm]" /></colgroup>
-              <tbody>
-                {Array.from({ length: Math.ceil(CONDICIONES.length / 2) }).map((_, f) => (
-                  <tr key={f}>
-                    {[CONDICIONES[f], CONDICIONES[f + 4]].map((c, j) =>
-                      c ? (
-                        [
-                          <td key={`t${j}`} data-cond={c.key} className={`${td} py-[calc(0.7mm-0.3mm*var(--a))] ${rit.condiciones?.[c.key] === "no" ? "bg-naranjo-claro" : ""}`}>
-                            <b className="text-naranjo-oscuro">{CONDICIONES.indexOf(c) + 1}.</b> {c.texto}
-                          </td>,
-                          <td key={`o${j}`} data-cond={c.key} className={`${td} text-center`}>
-                            <Opciones valor={rit.condiciones?.[c.key]} na={c.na} />
-                          </td>,
-                        ]
-                      ) : (
-                        <td key={`v${j}`} colSpan={2} className={td} />
-                      ),
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* RF presentes en el turno (resumen) */}
-          <p data-z="rf" className="rounded-[1.2mm] bg-grafito-claro px-[3mm] py-[1mm]">
-            <b className="text-grafito">Riesgos presentes en el turno: </b>
-            {rfTurno.length === 0 && <span className="text-grafito-medio">—</span>}
-            {rfTurno.map((c, i) => (
-              <span key={c} data-rf={c}>
-                {i > 0 && " · "}
-                <b className={c === RF_NA ? "text-grafito" : "text-naranjo-oscuro"}>{c === RF_NA ? RF_NA_NOMBRE : c}</b>
-                {c !== RF_NA && ` ${RF_BY_CODE[c]?.name ?? ""}`}
-              </span>
-            ))}
-          </p>
-
+  const TablaActividades = ({ indices }: { indices: number[] }) => (
+    <>
           {/* Actividades: revisión de requisitos y análisis de RF · la letra baja cuando hay muchos riesgos */}
           <table className="w-full table-fixed border-collapse text-[calc(2.6mm*var(--e))] leading-[1.15] [&_th]:py-[calc(0.7mm*var(--e))] [&_th]:text-[calc(2.5mm*var(--e))]">
             <colgroup>
@@ -264,7 +221,7 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
               </tr>
             </thead>
             <tbody>
-              {Array.from({ length: MAX_ACTIVIDADES_POR_TURNO }).map((_, k) => {
+              {indices.map((k) => {
                 const a = rit.actividades[k];
                 const rows = Math.max(FILAS_REQ.length, a?.analisis.length ?? 0);
                 return Array.from({ length: rows }).map((__, m) => {
@@ -330,6 +287,133 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
               })}
             </tbody>
           </table>
+    </>
+  );
+
+  const ListaFirmas = ({ desde, cupos }: { desde: number; cupos: number }) => (
+    <table className="w-full table-fixed border-collapse text-[2.6mm]">
+      <colgroup>
+        {[0, 1].map((c) => [
+          <col key={`n${c}`} className="w-[7mm]" />,
+          <col key={`a${c}`} />,
+          <col key={`r${c}`} className="w-[27mm]" />,
+          <col key={`h${c}`} className="w-[14mm]" />,
+          <col key={`f${c}`} className="w-[48mm]" />,
+        ])}
+      </colgroup>
+      <thead>
+        <tr>
+          {[0, 1].map((c) => ["N.º", "NOMBRE", "RUT", "HORA", "FIRMA"].map((h) => (<th key={`${c}${h}`} className={th}>{h}</th>)))}
+        </tr>
+      </thead>
+      <tbody>
+        {Array.from({ length: cupos / 2 }).map((_, f) => (
+          <tr key={f}>
+            {[desde + f * 2, desde + f * 2 + 1].map((i) => {
+              const a = asistentes[i];
+              return [
+                <td key={`n${i}`} className={`${td} text-center text-grafito-medio`}>{i + 1}</td>,
+                <td key={`a${i}`} className={td}>{a?.nombre}</td>,
+                <td key={`r${i}`} className={td}>{a ? formatoRut(a.rut) : ""}</td>,
+                <td key={`h${i}`} className={`${td} text-center`}>{a ? `${hora(a.creadoEn)}${a.lat != null ? " 📍" : ""}` : ""}</td>,
+                <td key={`f${i}`} className={`${td} h-[9mm] p-0 text-center`}>{a?.firma && <img src={a.firma} alt={`Firma de ${a.nombre}`} className="mx-auto h-[8.5mm]" />}</td>,
+              ];
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  const TituloSeccion = ({ children }: { children: React.ReactNode }) => (
+    <p className="mb-[0.8mm] font-bold tracking-wide text-grafito">
+      <span className="mr-[1.5mm] inline-block h-[2.4mm] w-[2.4mm] bg-naranjo" />
+      {children}
+    </p>
+  );
+
+  return (
+    <article data-cartilla className="relative w-[406mm] bg-white text-[2.75mm] leading-tight text-[#2B2B2B] print:w-full">
+      {/* ───────────── Hoja 1: identificación, condiciones, RF del turno y primeras actividades ───────────── */}
+      <Hoja n={1} filas={filasCartilla(gruposAct[0].map((k) => rit.actividades[k])) + 10}>
+        <Encabezado hoja={1} />
+        <div className="space-y-[calc(2.4mm-1mm*var(--a))] px-[7mm] py-[calc(2.4mm-1mm*var(--a))]">
+          {/* Identificación */}
+          <table className="w-full table-fixed border-collapse">
+            <tbody>
+              {[
+                [["Centro de trabajo", rit.centroTrabajo, "centroTrabajo"], ["Gerencia / Suptcia.", [rit.gerencia, rit.superintendencia].filter(Boolean).join(" · "), "gerencia superintendencia"], ["Empresa", rit.eecc, "eecc"], ["N.º de contrato", [rit.nContrato, rit.nombreContrato].filter(Boolean).join(" · "), "nContrato nombreContrato"]],
+                [["Fecha", fechaLarga(rit.fecha), "fecha"], ["Área / Lugar de trabajo", rit.area, "area"], ["Nombre supervisor o líder de cuadrilla", rit.supervisor, "supervisor"], ["Turno", turno, "turno"]],
+                [["N.º de asistentes", rit.nAsistentes ? String(rit.nAsistentes) : "", "nAsistentes"], ["Nombre trabajador que dirige la RIT", rit.liderRit ?? "", "liderRit"], ["Día de turno", rit.diaTurno ? `Día ${rit.diaTurno} de ${rit.diasTurno || "__"} días de turno` : "Día ____ de ____ días de turno", "diaTurno"], ["Firma supervisor", "", "firmaSupervisor"]],
+              ].map((row, i) => (
+                <tr key={i}>
+                  {row.map(([k, v, key]) => (
+                    <td key={k} data-k={key} className={`${td} h-[calc(6mm-1.2mm*var(--a))]`}>
+                      <b className="text-grafito">{k}:</b>{" "}
+                      {key === "firmaSupervisor" ? (
+                        rit.firmaSupervisor ? <img src={rit.firmaSupervisor} alt="Firma del supervisor" className="inline h-[calc(6mm-1.4mm*var(--a))] align-middle" /> : null
+                      ) : (
+                        v
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {/* Condiciones de los trabajadores y el entorno */}
+          <div data-z="cond">
+            <p className="mb-[0.8mm] font-bold tracking-wide text-grafito">
+              <span className="mr-[1.5mm] inline-block h-[2.4mm] w-[2.4mm] bg-naranjo" />
+              CONDICIONES DE LOS TRABAJADORES Y EL ENTORNO
+            </p>
+            <table className="w-full table-fixed border-collapse">
+              <colgroup><col /><col className="w-[30mm]" /><col /><col className="w-[30mm]" /></colgroup>
+              <tbody>
+                {Array.from({ length: Math.ceil(CONDICIONES.length / 2) }).map((_, f) => (
+                  <tr key={f}>
+                    {[CONDICIONES[f], CONDICIONES[f + 4]].map((c, j) =>
+                      c ? (
+                        [
+                          <td key={`t${j}`} data-cond={c.key} className={`${td} py-[calc(0.7mm-0.3mm*var(--a))] ${rit.condiciones?.[c.key] === "no" ? "bg-naranjo-claro" : ""}`}>
+                            <b className="text-naranjo-oscuro">{CONDICIONES.indexOf(c) + 1}.</b> {c.texto}
+                          </td>,
+                          <td key={`o${j}`} data-cond={c.key} className={`${td} text-center`}>
+                            <Opciones valor={rit.condiciones?.[c.key]} na={c.na} />
+                          </td>,
+                        ]
+                      ) : (
+                        <td key={`v${j}`} colSpan={2} className={td} />
+                      ),
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+
+          {/* Riesgos de fatalidad presentes en el turno */}
+          <div data-z="rf" className="rounded-[1.5mm] bg-grafito-claro px-[3mm] py-[calc(1.6mm-0.6mm*var(--a))]">
+            <TituloSeccion>RIESGOS DE FATALIDAD PRESENTES EN EL TURNO</TituloSeccion>
+            <div className="grid grid-cols-7 gap-x-[3mm] gap-y-[calc(1.2mm-0.6mm*var(--a))]">
+              {RF.map((r) => (
+                <div key={r.code} data-rf={r.code} className="flex items-center gap-[1.4mm]">
+                  <Box on={rit.rfs.includes(r.code)} />
+                  <b className="text-naranjo-oscuro">{r.code}</b>
+                  <span className="truncate">{r.name}</span>
+                </div>
+              ))}
+              <div data-rf={RF_NA} className="col-span-2 flex items-center gap-[1.4mm]">
+                <Box on={rit.rfs.includes(RF_NA)} />
+                <b className="text-grafito">{RF_NA_NOMBRE}</b>
+                <span className="truncate">(actividades sin RF)</span>
+              </div>
+            </div>
+          </div>
+
+          <TablaActividades indices={gruposAct[0]} />
           {rit.verificadoEn && (
             <p className="text-[2.5mm] text-grafito-medio">
               <b className="text-grafito">Verificación en terreno:</b> {rit.verificadoPor} · {fechaHoraCL(rit.verificadoEn)}
@@ -337,11 +421,22 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
           )}
         </div>
         <Pie />
-      </div>
+      </Hoja>
 
-      {/* ───────────── Hoja 2: mejoras, reconocimientos y listado de asistentes ───────────── */}
-      <div data-hoja="2" className="mt-[10mm] border-t-[1mm] border-dashed border-grafito-linea pt-[6mm] print:mt-0 print:break-before-page print:border-0 print:pt-0">
-        <Encabezado hoja={2} />
+      {/* ───────────── Hojas de continuación de actividades ───────────── */}
+      {gruposAct.slice(1).map((g, j) => (
+        <Hoja key={`act${j}`} n={j + 2} filas={filasCartilla(g.map((k) => rit.actividades[k]))}>
+          <Encabezado hoja={j + 2} titulo="Actividades (continuación)" />
+          <div className="px-[7mm] py-[3mm]">
+            <TablaActividades indices={g} />
+          </div>
+          <Pie />
+        </Hoja>
+      ))}
+
+      {/* ───────────── Mejoras, reconocimientos y listado de asistentes ───────────── */}
+      <Hoja n={hojaFirmas} filas={0}>
+        <Encabezado hoja={hojaFirmas} />
         <div className="space-y-[4mm] px-[7mm] py-[3mm]">
           <div className="grid grid-cols-[60%_1fr] gap-[5mm]">
             {[
@@ -373,7 +468,7 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
               </span>
               <span className="text-[2.5mm] font-normal text-grafito-medio">
                 {rit.codigoAsistencia
-                  ? `Firmas electrónicas por QR · hoja ${rit.codigoAsistencia} · ${asistentes.length} firma${asistentes.length === 1 ? "" : "s"} con hora${asistentes.some((a) => a.lat != null) ? " y ubicación GPS" : ""}`
+                  ? `Firmas electrónicas por QR · hoja ${rit.codigoAsistencia} · ${asistentes.length} firma${asistentes.length === 1 ? "" : "s"} con hora${asistentes.some((a) => a.lat != null) ? " y ubicación GPS" : ""}${gruposFirmas.length > 1 ? ` · continúa en la hoja ${hojaFirmas + 1}` : ""}`
                   : ""}
               </span>
             </p>
@@ -389,42 +484,23 @@ export function Cartilla({ rit, borrador = false }: { rit: CartillaData; borrado
                 </tr>
               </tbody>
             </table>
-            <table className="w-full table-fixed border-collapse text-[2.6mm]">
-              <colgroup>
-                {[0, 1].map((c) => [
-                  <col key={`n${c}`} className="w-[7mm]" />,
-                  <col key={`a${c}`} />,
-                  <col key={`r${c}`} className="w-[27mm]" />,
-                  <col key={`h${c}`} className="w-[14mm]" />,
-                  <col key={`f${c}`} className="w-[48mm]" />,
-                ])}
-              </colgroup>
-              <thead>
-                <tr>
-                  {[0, 1].map((c) => ["N.º", "NOMBRE", "RUT", "HORA", "FIRMA"].map((h) => (<th key={`${c}${h}`} className={th}>{h}</th>)))}
-                </tr>
-              </thead>
-              <tbody>
-                {Array.from({ length: cupos / 2 }).map((_, f) => (
-                  <tr key={f}>
-                    {[f * 2, f * 2 + 1].map((i) => {
-                      const a = asistentes[i];
-                      return [
-                        <td key={`n${i}`} className={`${td} text-center text-grafito-medio`}>{i + 1}</td>,
-                        <td key={`a${i}`} className={td}>{a?.nombre}</td>,
-                        <td key={`r${i}`} className={td}>{a ? formatoRut(a.rut) : ""}</td>,
-                        <td key={`h${i}`} className={`${td} text-center`}>{a ? `${hora(a.creadoEn)}${a.lat != null ? " 📍" : ""}` : ""}</td>,
-                        <td key={`f${i}`} className={`${td} h-[9mm] p-0 text-center`}>{a?.firma && <img src={a.firma} alt={`Firma de ${a.nombre}`} className="mx-auto h-[8.5mm]" />}</td>,
-                      ];
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ListaFirmas desde={0} cupos={FIRMAS_HOJA} />
           </div>
         </div>
         <Pie />
-      </div>
+      </Hoja>
+
+      {/* ───────────── Hojas adicionales de asistentes (más de 24 firmas) ───────────── */}
+      {gruposFirmas.slice(1).map((g, j) => (
+        <Hoja key={`fir${j}`} n={hojaFirmas + j + 1} filas={0}>
+          <Encabezado hoja={hojaFirmas + j + 1} titulo="Listado de asistentes (continuación)" />
+          <div className="px-[7mm] py-[3mm]">
+            <TituloSeccion>LISTADO DE ASISTENTES AL RIT · FIRMAS {g[0] + 1} A {g[0] + FIRMAS_POR_HOJA}</TituloSeccion>
+            <ListaFirmas desde={g[0]} cupos={FIRMAS_POR_HOJA} />
+          </div>
+          <Pie />
+        </Hoja>
+      ))}
     </article>
   );
 }
