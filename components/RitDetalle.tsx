@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 import { RF_BY_CODE, RF_NA, RF_NA_NOMBRE, etiquetaRf, textoControl } from "@/lib/rf";
 import { CONDICIONES, ETIQUETA_PREP, ITEMS_PREPARACION, noPreparada } from "@/lib/validacion";
-import type { Rit } from "@/lib/rit-repo";
+import type { Rit, VerificacionHist } from "@/lib/rit-repo";
 import type { Asistente } from "@/lib/asistencia";
 import { formatoRut } from "@/lib/rut";
 import { fechaHoraCL } from "@/lib/fechas";
@@ -10,7 +10,7 @@ const fmt = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("es-CL",
 const chip = (v: string | null) => (v === "si" ? "bg-ok-claro text-ok" : v === "no" ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-grafito-claro text-grafito-medio");
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Santiago" });
 
-export function RitDetalle({ rit, asistentes = [] }: { rit: Rit; asistentes?: Asistente[] }) {
+export function RitDetalle({ rit, asistentes = [], historial = [] }: { rit: Rit; asistentes?: Asistente[]; historial?: VerificacionHist[] }) {
   const datos: [string, string | number][] = [
     ["Fecha", fmt(rit.fecha)], ["Turno", rit.turno], ["Día de turno", rit.diaTurno ? `Día ${rit.diaTurno} de ${rit.diasTurno}` : ""], ["Centro de trabajo", rit.centroTrabajo],
     ["Gerencia", rit.gerencia], ["Superintendencia / Dirección", rit.superintendencia], ["Área / Lugar de trabajo", rit.area],
@@ -58,7 +58,7 @@ export function RitDetalle({ rit, asistentes = [] }: { rit: Rit; asistentes?: As
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="section-title">Turno {rit.turno} · {rit.actividades.length} actividad{rit.actividades.length === 1 ? "" : "es"}</h2>
           <span className={`rounded-full px-3 py-1 text-xs font-bold ${rit.verificadoEn ? "bg-ok-claro text-ok" : "bg-amber-100 text-amber-900"}`}>
-            {rit.verificadoEn ? `Verificada en terreno · ${verificadas} de ${filasRf.length} controles implementados` : "Verificación en terreno pendiente"}
+            {rit.verificadoEn ? `${historial.length > 1 ? `${historial.length} verificaciones · ` : "Verificada en terreno · "}última: ${verificadas} de ${filasRf.length} controles implementados` : "Verificación en terreno pendiente"}
           </span>
         </div>
         {rit.verificadoEn && (
@@ -123,6 +123,20 @@ export function RitDetalle({ rit, asistentes = [] }: { rit: Rit; asistentes?: As
               <ul className="space-y-1 text-sm">{rit.reconocimientos.map((r, i) => <li key={i}><b>{r.quien}</b> · {r.motivo}</li>)}</ul>
             )}
           </div>
+        </section>
+      )}
+
+      {historial.length > 0 && (
+        <section className="card space-y-2">
+          <h2 className="section-title">Verificaciones en terreno · {historial.length}</h2>
+          <ul className="divide-y divide-grafito-linea text-sm">
+            {historial.map((h, k) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span><b>N.º {historial.length - k}</b> · {fechaHoraCL(h.creadoEn)} · {h.por}{h.obs ? <span className="text-grafito-medio"> · {h.obs}</span> : null}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-bold ${h.no ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-ok-claro text-ok"}`}>{h.si} SÍ · {h.no} NO</span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

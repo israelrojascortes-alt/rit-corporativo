@@ -3,19 +3,22 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { RF_BY_CODE, RF_NA, etiquetaRf, textoControl } from "@/lib/rf";
-import type { Rit } from "@/lib/rit-repo";
+import type { Rit, VerificacionHist } from "@/lib/rit-repo";
+import { fechaHoraCL } from "@/lib/fechas";
 import type { Verificacion as V } from "@/lib/validacion";
 
 /**
  * Verificación posterior a la RIT: en terreno, quien verifica recorre cada riesgo de la cartilla
  * y marca si sus controles quedaron implementados (SÍ / NO). Se guarda en la misma RIT.
  */
-export function Verificacion({ rit }: { rit: Rit }) {
+export function Verificacion({ rit, historial = [] }: { rit: Rit; historial?: VerificacionHist[] }) {
   const router = useRouter();
   const filas = rit.actividades.flatMap((a) => a.analisis.filter((x) => x.rf).map((x) => ({ a, x })));
-  const [marcas, setMarcas] = useState<Record<number, V>>(Object.fromEntries(filas.map(({ x }) => [x.id, x.verificado])));
-  const [por, setPor] = useState(rit.verificadoPor || "");
-  const [obs, setObs] = useState(rit.verificacionObs || "");
+  // Cada verificación es una ronda nueva: parte en blanco y muestra al lado lo que se marcó la última vez.
+  const [marcas, setMarcas] = useState<Record<number, V>>(Object.fromEntries(filas.map(({ x }) => [x.id, null])));
+  const [por, setPor] = useState("");
+  const [obs, setObs] = useState("");
+  const ultima = historial[0];
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
   const faltan = filas.filter(({ x }) => !marcas[x.id]).length;
@@ -47,6 +50,9 @@ export function Verificacion({ rit }: { rit: Rit }) {
     <div className="space-y-5 pb-24">
       <div className="card space-y-2 text-sm">
         <p><b>{rit.area}</b> · {rit.supervisor} · {rit.eecc || "—"}</p>
+        <p className="font-semibold text-naranjo-oscuro">
+          {historial.length === 0 ? "Primera verificación de esta RIT." : `Verificación N.º ${historial.length + 1} · esta RIT ya se verificó ${historial.length} ${historial.length === 1 ? "vez" : "veces"}.`}
+        </p>
         <p className="text-grafito-medio">Recorra el área y confirme, para cada riesgo, si los controles definidos en la RIT están <b>implementados y verificados en terreno</b>. Un NO indica que hay que detener o corregir antes de continuar.</p>
       </div>
 
@@ -68,7 +74,14 @@ export function Verificacion({ rit }: { rit: Rit }) {
                   })}
                 </ul>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-grafito-medio">¿Control implementado y verificado en terreno?</span>
+                  <span className="text-xs font-semibold text-grafito-medio">
+                    ¿Control implementado y verificado en terreno?
+                    {ultima?.resultados[x.id] && (
+                      <span className={`ml-2 rounded px-1.5 py-0.5 ${ultima.resultados[x.id] === "no" ? "bg-naranjo text-white" : "bg-white text-ok"}`}>
+                        Última: {ultima.resultados[x.id] === "si" ? "SÍ" : "NO"}
+                      </span>
+                    )}
+                  </span>
                   <span className="flex gap-1.5">
                     {(["si", "no"] as const).map((v) => (
                       <button
@@ -88,6 +101,20 @@ export function Verificacion({ rit }: { rit: Rit }) {
           </section>
         );
       })}
+
+      {historial.length > 0 && (
+        <section className="card space-y-2">
+          <h2 className="section-title">Verificaciones anteriores · {historial.length}</h2>
+          <ul className="divide-y divide-grafito-linea text-sm">
+            {historial.map((h, k) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span><b>N.º {historial.length - k}</b> · {fechaHoraCL(h.creadoEn)} · {h.por}{h.obs ? <span className="text-grafito-medio"> · {h.obs}</span> : null}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-bold ${h.no ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-ok-claro text-ok"}`}>{h.si} SÍ · {h.no} NO</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="card grid gap-3 sm:grid-cols-2">
         <label className="block"><span className="label">Verificado por (nombre y cargo) *</span><input className="input" value={por} maxLength={120} onChange={(e) => setPor(e.target.value)} /></label>
