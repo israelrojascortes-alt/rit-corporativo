@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Shell } from "@/components/Shell";
 import { RitDetalle } from "@/components/RitDetalle";
 import { AccionesRit } from "@/components/AccionesRit";
-import { obtenerRit } from "@/lib/rit-repo";
+import { historialVerificaciones, obtenerRit } from "@/lib/rit-repo";
 import { solicitudPendiente } from "@/lib/solicitudes";
 import { CORREO_AVISOS } from "@/lib/correo";
 import { listarAsistentes } from "@/lib/asistencia";
@@ -15,6 +15,7 @@ export default async function VerRit({ params, searchParams }: { params: { id: s
   const rit = await obtenerRit(Number(params.id));
   if (!rit) notFound();
   const pendiente = await solicitudPendiente(rit.id).catch(() => null);
+  const historial = await historialVerificaciones(rit.id).catch(() => []);
   const asistentes = rit.codigoAsistencia ? await listarAsistentes(rit.codigoAsistencia).catch(() => []) : [];
   return (
     <Shell
@@ -22,7 +23,7 @@ export default async function VerRit({ params, searchParams }: { params: { id: s
       title={`${rit.area} · ${rit.supervisor}`}
       actions={
         <div className="flex flex-wrap gap-2">
-          <Link href={`/rit/${rit.id}/verificar`} className="btn bg-white text-naranjo hover:bg-naranjo-claro">{rit.verificadoEn ? "Editar verificación" : "Verificar en terreno"}</Link>
+          <Link href={`/rit/${rit.id}/verificar`} className="btn bg-white text-naranjo hover:bg-naranjo-claro">{historial.length ? "Verificar de nuevo" : "Verificar en terreno"}</Link>
           <Link href={`/rit/${rit.id}/imprimir`} className="btn bg-white text-naranjo hover:bg-naranjo-claro">Cartilla PDF</Link>
           <Link href="/rit/nueva" className="btn bg-grafito text-white hover:bg-black">Nueva RIT</Link>
         </div>
@@ -45,7 +46,7 @@ export default async function VerRit({ params, searchParams }: { params: { id: s
         </div>
       )}
       {rit.codigoAsistencia && <HojaAsistenciaRit codigo={rit.codigoAsistencia} rotulo={`${rit.area} · Sup. ${rit.supervisor} · RIT N.º ${rit.id}`} />}
-      <RitDetalle rit={rit} asistentes={asistentes} />
+      <RitDetalle rit={rit} asistentes={asistentes} historial={historial} />
       <AccionesRit
         ritId={rit.id}
         eliminada={rit.eliminada}
