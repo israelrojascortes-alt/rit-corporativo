@@ -103,7 +103,7 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
     <Shell
       eyebrow="Gerencia de Seguridad y Salud Ocupacional"
       title={esVistaDemo ? "Panel de seguimiento RIT · Demostración" : "Panel de seguimiento RIT"}
-      actions={<div className="flex flex-wrap gap-2"><SoloAdmin><Link href="/configuracion" className="btn bg-white/15 text-white ring-1 ring-white/60 hover:bg-white/25">Configurar listas</Link></SoloAdmin><a href={`/api/export?${qs(f)}`} className="btn bg-white text-naranjo hover:bg-naranjo-claro">Exportar Excel</a></div>}
+      actions={<div className="flex flex-wrap gap-2"><SoloAdmin><Link href="/configuracion" className="btn bg-white/15 text-white ring-1 ring-white/60 hover:bg-white/25">Configurar listas</Link></SoloAdmin><Link href={`/verificacion?${qs(f)}${todoElPeriodo ? "&periodo=todo" : ""}`} className="btn bg-white/15 text-white ring-1 ring-white/60 hover:bg-white/25">Tablero de verificación</Link><a href={`/api/export?${qs(f)}`} className="btn bg-white text-naranjo hover:bg-naranjo-claro">Exportar Excel</a></div>}
     >
       {pendientes > 0 && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-naranjo-claro p-4 text-sm font-semibold text-naranjo-oscuro">
@@ -291,10 +291,10 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
         <div className="overflow-x-auto">
           <table className="w-full min-w-[940px] text-left text-sm">
             <thead className="border-b-2 border-grafito text-xs text-grafito-medio">
-              <tr><th className="py-2 pr-3">N.º</th><th className="pr-3">Fecha cartilla</th><th className="pr-3">Creado</th><th className="pr-3">Turno</th><th className="pr-3">Gerencia</th><th className="pr-3">EECC / contrato</th><th className="pr-3">Área</th><th className="pr-3">Supervisor</th><th className="pr-3 text-right">Asist.</th><th className="pr-3 text-right">Act.</th><th className="pr-3">RF</th><th></th></tr>
+              <tr><th className="py-2 pr-3">N.º</th><th className="pr-3">Fecha cartilla</th><th className="pr-3">Creado</th><th className="pr-3">Turno</th><th className="pr-3">Gerencia</th><th className="pr-3">EECC / contrato</th><th className="pr-3">Área</th><th className="pr-3">Supervisor</th><th className="pr-3 text-right">Asist.</th><th className="pr-3 text-right">Act.</th><th className="pr-3">RF</th><th className="pr-3">Verificación</th><th></th></tr>
             </thead>
             <tbody>
-              {lista.length === 0 && <tr><td colSpan={12} className="py-6 text-center text-grafito-medio">No hay RIT para los filtros seleccionados.</td></tr>}
+              {lista.length === 0 && <tr><td colSpan={13} className="py-6 text-center text-grafito-medio">No hay RIT para los filtros seleccionados.</td></tr>}
               {lista.map((r) => (
                 <tr key={r.id} className="border-b border-grafito-linea align-top">
                   <td className="py-2 pr-3 font-semibold">{r.id}</td>
@@ -312,7 +312,17 @@ export default async function Panel({ searchParams }: { searchParams: Record<str
                   <td className="pr-3 text-right tabular-nums">{r.nAsistentes}</td>
                   <td className="pr-3 text-right tabular-nums">{r.actividades}{r.noPreparadas > 0 && <span className="ml-1 rounded bg-naranjo px-1 text-xs font-bold text-white" title="Actividades no preparadas">{r.noPreparadas} NO</span>}</td>
                   <td className="pr-3 text-xs">{r.rfs.map((c) => (c === RF_NA ? "Otros" : c)).join(" · ")}</td>
-                  <td><Link href={`/rit/${r.id}`} className="font-semibold text-naranjo-oscuro underline">Ver</Link></td>
+                  <td className="pr-3">
+                    {r.nVerificaciones === 0 ? (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-900">Pendiente</span>
+                    ) : (
+                      <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold ${r.verNo ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-ok-claro text-ok"}`}>{r.nVerificaciones}× · {r.verNo ? `${r.verNo} NO` : "SÍ"}</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <Link href={`/rit/${r.id}`} className="font-semibold text-naranjo-oscuro underline">Ver</Link>
+                    <Link href={`/rit/${r.id}/verificar`} className="ml-2 font-semibold text-grafito underline">Verificar</Link>
+                  </td>
                 </tr>
               ))}
             </tbody>
