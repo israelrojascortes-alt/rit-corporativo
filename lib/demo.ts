@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "./db";
-import { RF_BY_CODE } from "./rf";
+import { RF_BY_CODE, RF_NA } from "./rf";
+import { CONDICIONES } from "./validacion";
 import { obtenerCatalogo } from "./catalogo";
 import { leerAjuste, guardarAjuste } from "./ajustes";
 import type { RitInput, ActividadInput, RespuestaPrep } from "./validacion";
@@ -84,17 +85,20 @@ export async function generarDemo(cantidad = 150): Promise<number> {
       const info = RF_BY_CODE[rf];
       const falta = r() < 0.1;
       const noAplica = r() < 0.12;
-      const item = Math.floor(r() * 4);
-      const resp = (k: number): RespuestaPrep => (falta && item === k ? "no" : noAplica && item === k ? "na" : "si");
+      const item = Math.floor(r() * 6);
+      const resp = (k: number): RespuestaPrep => (falta && item === k ? "no" : noAplica && item === k && k > 1 ? "na" : "si");
       actividades.push({
         descripcion: desc,
-        instructivos: resp(0),
-        materiales: resp(1),
-        herramientas: resp(2),
-        epp: resp(3),
+        arp: resp(0),
+        instructivos: resp(1),
+        codigoDocumento: `PRO-${String(100 + Math.floor(r() * 800))}`,
+        materiales: resp(2),
+        herramientas: resp(3),
+        epp: resp(4),
+        vehiculos: resp(5),
         analisis: info
-          ? [{ rf, riesgo: info.evento, consecuencia: "Lesión grave o fatal", controles: info.controles.slice(0, 2 + Math.floor(r() * 2)).map((x) => `${rf}-${x.code}`) }]
-          : [],
+          ? [{ rf, riesgo: info.evento, consecuencia: "", controles: info.controles.slice(0, 2 + Math.floor(r() * 2)).map((x) => `${rf}-${x.code}`) }]
+          : [{ rf: RF_NA, riesgo: "Golpes y caídas al mismo nivel", consecuencia: "", controles: ["Orden y aseo del área", "Uso de EPP básico"] }],
       });
     }
     rits.push({
@@ -105,6 +109,12 @@ export async function generarDemo(cantidad = 150): Promise<number> {
       superintendencia: sup,
       area: pick(AREAS),
       supervisor: pick(supervisores),
+      liderRit: pick(supervisores),
+      diaTurno: 1 + Math.floor(r() * 7),
+      diasTurno: 7,
+      condiciones: Object.fromEntries(CONDICIONES.map((c) => [c.key, r() < 0.04 ? "no" : c.na && r() < 0.15 ? "na" : "si"])) as RitInput["condiciones"],
+      codigoAsistencia: "",
+      firmaSupervisor: "",
       nAsistentes: 4 + Math.floor(r() * 14),
       eecc: codelco ? "CODELCO" : c!.empresa,
       nContrato: codelco ? "" : c!.valor,
@@ -122,30 +132,40 @@ export async function generarDemo(cantidad = 150): Promise<number> {
     const ids = async (tabla: string, n: number) =>
       (await q(`SELECT nextval(pg_get_serial_sequence('${tabla}', 'id'))::int AS id FROM generate_series(1, $1)`, [n])).map((x) => Number(x.id));
     const idRit = await ids("rit", rits.length);
+    // Dos de cada tres RIT quedan con la verificación en terreno hecha.
+    const verificadas = new Set(rits.map((_, i) => i).filter(() => r() < 0.66));
     const filasRit = rits.map((x, i) => ({
       id: idRit[i], fecha: x.fecha, turno: x.turno, centro_trabajo: x.centroTrabajo, gerencia: x.gerencia, superintendencia: x.superintendencia,
       area: x.area, supervisor: x.supervisor, n_asistentes: x.nAsistentes, eecc: x.eecc, n_contrato: x.nContrato, nombre_contrato: x.nombreContrato, rfs: x.rfs,
+      lider_rit: x.liderRit, dia_turno: x.diaTurno, dias_turno: x.diasTurno, condiciones: x.condiciones,
+      verificado_por: verificadas.has(i) ? "Verificador Demo" : "", verificado_en: verificadas.has(i) ? new Date(x.fecha + "T16:00:00-03:00").toISOString() : null,
     }));
     await q(
-      `INSERT INTO rit (id, fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, demo)
-       SELECT id, fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, true
+      `INSERT INTO rit (id, fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, demo,
+                        lider_rit, dia_turno, dias_turno, condiciones, verificado_por, verificado_en)
+       SELECT id, fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, true,
+              lider_rit, dia_turno, dias_turno, condiciones, verificado_por, verificado_en
          FROM json_to_recordset($1::json) AS x(id int, fecha date, turno char(1), centro_trabajo text, gerencia text, superintendencia text, area text,
-              supervisor text, n_asistentes int, eecc text, n_contrato text, nombre_contrato text, rfs text[])`,
+              supervisor text, n_asistentes int, eecc text, n_contrato text, nombre_contrato text, rfs text[],
+              lider_rit text, dia_turno int, dias_turno int, condiciones jsonb, verificado_por text, verificado_en timestamptz)`,
       [JSON.stringify(filasRit)],
     );
-    const acts = rits.flatMap((x, i) => x.actividades.map((a, k) => ({ rit_id: idRit[i], turno: x.turno, orden: k + 1, a })));
+    const acts = rits.flatMap((x, i) => x.actividades.map((a, k) => ({ rit_id: idRit[i], turno: x.turno, orden: k + 1, a, ver: verificadas.has(i) })));
     const idAct = await ids("actividad", acts.length);
     await q(
-      `INSERT INTO actividad (id, rit_id, turno, orden, descripcion, instructivos, materiales, herramientas, epp)
-       SELECT id, rit_id, turno, orden, descripcion, instructivos, materiales, herramientas, epp
-         FROM json_to_recordset($1::json) AS x(id int, rit_id int, turno char(1), orden int, descripcion text, instructivos text, materiales text, herramientas text, epp text)`,
-      [JSON.stringify(acts.map((x, j) => ({ id: idAct[j], rit_id: x.rit_id, turno: x.turno, orden: x.orden, descripcion: x.a.descripcion, instructivos: x.a.instructivos, materiales: x.a.materiales, herramientas: x.a.herramientas, epp: x.a.epp })))],
+      `INSERT INTO actividad (id, rit_id, turno, orden, descripcion, arp, instructivos, codigo_documento, materiales, herramientas, epp, vehiculos)
+       SELECT id, rit_id, turno, orden, descripcion, arp, instructivos, codigo_documento, materiales, herramientas, epp, vehiculos
+         FROM json_to_recordset($1::json) AS x(id int, rit_id int, turno char(1), orden int, descripcion text, arp text, instructivos text, codigo_documento text,
+              materiales text, herramientas text, epp text, vehiculos text)`,
+      [JSON.stringify(acts.map((x, j) => ({ id: idAct[j], rit_id: x.rit_id, turno: x.turno, orden: x.orden, descripcion: x.a.descripcion, arp: x.a.arp, instructivos: x.a.instructivos,
+        codigo_documento: x.a.codigoDocumento, materiales: x.a.materiales, herramientas: x.a.herramientas, epp: x.a.epp, vehiculos: x.a.vehiculos })))],
     );
-    const ans = acts.flatMap((x, j) => x.a.analisis.map((an, k) => ({ actividad_id: idAct[j], orden: k + 1, rf: an.rf, riesgo: an.riesgo, consecuencia: an.consecuencia, controles: an.controles })));
+    const ans = acts.flatMap((x, j) => x.a.analisis.map((an, k) => ({ actividad_id: idAct[j], orden: k + 1, rf: an.rf, riesgo: an.riesgo, consecuencia: an.consecuencia, controles: an.controles,
+      verificado: x.ver ? (r() < 0.93 ? "si" : "no") : null })));
     if (ans.length)
       await q(
-        `INSERT INTO analisis (actividad_id, orden, rf, riesgo, consecuencia, controles)
-         SELECT actividad_id, orden, rf, riesgo, consecuencia, controles FROM json_to_recordset($1::json) AS x(actividad_id int, orden int, rf text, riesgo text, consecuencia text, controles text[])`,
+        `INSERT INTO analisis (actividad_id, orden, rf, riesgo, consecuencia, controles, verificado)
+         SELECT actividad_id, orden, rf, riesgo, consecuencia, controles, verificado FROM json_to_recordset($1::json) AS x(actividad_id int, orden int, rf text, riesgo text, consecuencia text, controles text[], verificado text)`,
         [JSON.stringify(ans)],
       );
     const aps = rits.flatMap((x, i) => x.aportes.map((a) => ({ rit_id: idRit[i], propuesta: a.propuesta, responsable: a.responsable })));

@@ -2,10 +2,11 @@ import "server-only";
 import { normalizaGerencia } from "./gerencias";
 import { db } from "./db";
 import { normalizaPrep } from "./validacion";
-import type { RitInput, ItemKey, RespuestaPrep, Turno } from "./validacion";
+import { CONDICIONES } from "./validacion";
+import type { RitInput, ItemKey, RespuestaPrep, Turno, CondicionKey, Verificacion } from "./validacion";
 
-export type Analisis = { id: number; orden: number; rf: string; riesgo: string; consecuencia: string; controles: string[] };
-export type Actividad = { id: number; orden: number; descripcion: string; analisis: Analisis[] } & Record<ItemKey, RespuestaPrep>;
+export type Analisis = { id: number; orden: number; rf: string; riesgo: string; consecuencia: string; controles: string[]; verificado: Verificacion };
+export type Actividad = { id: number; orden: number; descripcion: string; codigoDocumento: string; analisis: Analisis[] } & Record<ItemKey, RespuestaPrep>;
 export type Rit = {
   id: number;
   creadoEn: string;
@@ -16,6 +17,15 @@ export type Rit = {
   superintendencia: string;
   area: string;
   supervisor: string;
+  liderRit: string;
+  diaTurno: number | null;
+  diasTurno: number | null;
+  condiciones: Record<CondicionKey, RespuestaPrep>;
+  codigoAsistencia: string;
+  firmaSupervisor: string;
+  verificadoPor: string;
+  verificadoEn: string | null;
+  verificacionObs: string;
   nAsistentes: number;
   eecc: string;
   nContrato: string;
@@ -34,6 +44,7 @@ export type Rit = {
 export type RitResumen = Pick<Rit, "id" | "creadoEn" | "fecha" | "turno" | "gerencia" | "area" | "supervisor" | "nAsistentes" | "eecc" | "nContrato" | "rfs"> & {
   actividades: number;
   noPreparadas: number;
+  verificada: boolean;
 };
 
 /** vista "demo": panel de demostración (RIT ficticias); sin vista: datos reales. */
@@ -51,17 +62,19 @@ export async function crearRit(r: RitInput): Promise<number> {
 export async function insertarRit(q: Q, r: RitInput, demo: boolean): Promise<number> {
   {
     const [{ id: idRaw }] = await q(
-      `INSERT INTO rit (fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, demo)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-      [r.fecha, r.turno, r.centroTrabajo, normalizaGerencia(r.gerencia), r.superintendencia, r.area, r.supervisor, r.nAsistentes, r.eecc, r.nContrato, r.nombreContrato, r.rfs, demo],
+      `INSERT INTO rit (fecha, turno, centro_trabajo, gerencia, superintendencia, area, supervisor, n_asistentes, eecc, n_contrato, nombre_contrato, rfs, demo,
+                        lider_rit, dia_turno, dias_turno, condiciones, codigo_asistencia, firma_supervisor)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+      [r.fecha, r.turno, r.centroTrabajo, normalizaGerencia(r.gerencia), r.superintendencia, r.area, r.supervisor, r.nAsistentes, r.eecc, r.nContrato, r.nombreContrato, r.rfs, demo,
+       r.liderRit, r.diaTurno, r.diasTurno, JSON.stringify(r.condiciones), r.codigoAsistencia, r.firmaSupervisor],
     );
     const id = Number(idRaw);
     let orden = 0;
     for (const a of r.actividades) {
       const [{ id: actId }] = await q(
-        `INSERT INTO actividad (rit_id, turno, orden, descripcion, instructivos, materiales, herramientas, epp)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [id, r.turno, ++orden, a.descripcion, a.instructivos, a.materiales, a.herramientas, a.epp],
+        `INSERT INTO actividad (rit_id, turno, orden, descripcion, arp, instructivos, codigo_documento, materiales, herramientas, epp, vehiculos)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [id, r.turno, ++orden, a.descripcion, a.arp, a.instructivos, a.codigoDocumento, a.materiales, a.herramientas, a.epp, a.vehiculos],
       );
       let k = 0;
       for (const an of a.analisis) {
@@ -151,6 +164,15 @@ export async function obtenerRit(id: number): Promise<Rit | null> {
     superintendencia: String(r.superintendencia),
     area: String(r.area),
     supervisor: String(r.supervisor),
+    liderRit: String(r.lider_rit ?? ""),
+    diaTurno: r.dia_turno == null ? null : Number(r.dia_turno),
+    diasTurno: r.dias_turno == null ? null : Number(r.dias_turno),
+    condiciones: Object.fromEntries(CONDICIONES.map((c) => [c.key, normalizaPrep((r.condiciones as Record<string, unknown> | null)?.[c.key])])) as Record<CondicionKey, RespuestaPrep>,
+    codigoAsistencia: String(r.codigo_asistencia ?? ""),
+    firmaSupervisor: String(r.firma_supervisor ?? ""),
+    verificadoPor: String(r.verificado_por ?? ""),
+    verificadoEn: r.verificado_en ? new Date(r.verificado_en as string).toISOString() : null,
+    verificacionObs: String(r.verificacion_obs ?? ""),
     nAsistentes: Number(r.n_asistentes),
     eecc: String(r.eecc),
     nContrato: String(r.n_contrato),
@@ -160,13 +182,17 @@ export async function obtenerRit(id: number): Promise<Rit | null> {
       id: Number(a.id),
       orden: Number(a.orden),
       descripcion: String(a.descripcion),
+      codigoDocumento: String(a.codigo_documento ?? ""),
+      arp: normalizaPrep(a.arp),
       instructivos: normalizaPrep(a.instructivos),
       materiales: normalizaPrep(a.materiales),
       herramientas: normalizaPrep(a.herramientas),
       epp: normalizaPrep(a.epp),
+      vehiculos: normalizaPrep(a.vehiculos),
       analisis: ans
         .filter((x) => x.actividad_id === a.id)
-        .map((x) => ({ id: Number(x.id), orden: Number(x.orden), rf: String(x.rf), riesgo: String(x.riesgo), consecuencia: String(x.consecuencia), controles: (x.controles as string[]) ?? [] })),
+        .map((x) => ({ id: Number(x.id), orden: Number(x.orden), rf: String(x.rf), riesgo: String(x.riesgo), consecuencia: String(x.consecuencia), controles: (x.controles as string[]) ?? [],
+          verificado: x.verificado === "si" || x.verificado === "no" ? (x.verificado as Verificacion) : null })),
     })),
     aportes: aps.map((x) => ({ propuesta: String(x.propuesta), responsable: String(x.responsable), fecha: iso(x.fecha) })),
     reconocimientos: rcs.map((x) => ({ quien: String(x.quien), motivo: String(x.motivo) })),
@@ -205,9 +231,9 @@ export async function listarRits(f: Filtros, limit = POR_PAGINA, offset = 0): Pr
   const d = await db();
   const w = where(f);
   const rows = await d.query(
-    `SELECT r.id, r.creado_en, r.fecha, r.turno, r.gerencia, r.area, r.supervisor, r.n_asistentes, r.eecc, r.n_contrato, r.rfs,
+    `SELECT r.id, r.creado_en, r.fecha, r.turno, r.gerencia, r.area, r.supervisor, r.n_asistentes, r.eecc, r.n_contrato, r.rfs, r.verificado_en,
             COUNT(a.id)::int AS act,
-            COUNT(a.id) FILTER (WHERE a.instructivos = 'no' OR a.materiales = 'no' OR a.herramientas = 'no' OR a.epp = 'no')::int AS no_prep
+            COUNT(a.id) FILTER (WHERE a.arp = 'no' OR a.instructivos = 'no' OR a.materiales = 'no' OR a.herramientas = 'no' OR a.epp = 'no' OR a.vehiculos = 'no')::int AS no_prep
        FROM rit r LEFT JOIN actividad a ON a.rit_id = r.id
        ${w.sql}
       GROUP BY r.id
@@ -229,6 +255,7 @@ export async function listarRits(f: Filtros, limit = POR_PAGINA, offset = 0): Pr
     rfs: (r.rfs as string[]) ?? [],
     actividades: Number(r.act),
     noPreparadas: Number(r.no_prep),
+    verificada: !!r.verificado_en,
   }));
 }
 
@@ -245,14 +272,16 @@ export async function estadisticas(f: Filtros) {
   // Preparación: los cuatro ítems de la cartilla, desglosados. Solo los NO cuentan como falta;
   // 'na' es lo que no corresponde a esa actividad y NULL es lo que quedó sin responder.
   const ITEMS_PREP = [
-    ["instructivos", "Instructivos / PTS"],
+    ["arp", "ARP"],
+    ["instructivos", "Procedimiento / Instructivo"],
     ["materiales", "Materiales"],
     ["herramientas", "Herramientas"],
     ["epp", "EPP"],
+    ["vehiculos", "Vehículos / Equipos"],
   ] as const;
   const [act] = await d.query(
     `SELECT COUNT(a.id)::int AS actividades,
-            COUNT(a.id) FILTER (WHERE a.instructivos = 'no' OR a.materiales = 'no' OR a.herramientas = 'no' OR a.epp = 'no')::int AS no_prep,
+            COUNT(a.id) FILTER (WHERE a.arp = 'no' OR a.instructivos = 'no' OR a.materiales = 'no' OR a.herramientas = 'no' OR a.epp = 'no' OR a.vehiculos = 'no')::int AS no_prep,
             ${ITEMS_PREP.map(([c]) =>
               `COUNT(a.id) FILTER (WHERE a.${c} = 'no')::int AS ${c}_no,
                COUNT(a.id) FILTER (WHERE a.${c} = 'na')::int AS ${c}_na,
@@ -325,7 +354,25 @@ export async function estadisticas(f: Filtros) {
        FROM rit r ${w.sql} GROUP BY 1`,
     w.params,
   );
+  // Verificación en terreno de los controles (se registra después de la RIT).
+  const [ver] = await d.query(
+    `SELECT COUNT(an.id)::int AS filas,
+            COUNT(an.id) FILTER (WHERE an.verificado = 'si')::int AS si,
+            COUNT(an.id) FILTER (WHERE an.verificado = 'no')::int AS no,
+            COUNT(DISTINCT r.id) FILTER (WHERE r.verificado_en IS NOT NULL)::int AS rits_verificadas
+       FROM rit r JOIN actividad a ON a.rit_id = r.id JOIN analisis an ON an.actividad_id = a.id ${w.sql}`,
+    w.params,
+  );
+  // Condiciones de los trabajadores y el entorno: cuántas RIT respondieron NO en cada pregunta.
+  const [cond] = await d.query(
+    `SELECT ${CONDICIONES.map((c) => `COUNT(*) FILTER (WHERE r.condiciones->>'${c.key}' = 'no')::int AS ${c.key}_no,
+            COUNT(*) FILTER (WHERE r.condiciones->>'${c.key}' IS NOT NULL)::int AS ${c.key}_resp`).join(",\n            ")}
+       FROM rit r ${w.sql}`,
+    w.params,
+  );
   return {
+    verificacion: { filas: Number(ver?.filas ?? 0), si: Number(ver?.si ?? 0), no: Number(ver?.no ?? 0), ritsVerificadas: Number(ver?.rits_verificadas ?? 0) },
+    condiciones: CONDICIONES.map((c) => ({ key: c.key, texto: c.texto, no: Number(cond?.[`${c.key}_no`] ?? 0), respondidas: Number(cond?.[`${c.key}_resp`] ?? 0) })),
     rits: Number(tot.rits),
     asistentes: Number(tot.asistentes_raw),
     eecc: Number(tot.eecc),
@@ -385,8 +432,11 @@ export async function filasExport(f: Filtros) {
   return d.query(
     `SELECT r.id AS rit_id, r.fecha, r.turno AS turno_rit, r.gerencia, r.superintendencia, r.area, r.supervisor, r.n_asistentes, r.eecc, r.n_contrato, r.nombre_contrato,
             array_to_string(r.rfs, ', ') AS rfs_turno,
-            a.orden AS act_n, a.descripcion, a.instructivos, a.materiales, a.herramientas, a.epp,
-            an.orden AS an_n, an.rf, an.riesgo, an.consecuencia, array_to_string(an.controles, ', ') AS controles
+            r.lider_rit, r.dia_turno, r.dias_turno,
+            ${CONDICIONES.map((c) => `r.condiciones->>'${c.key}' AS cond_${c.key}`).join(", ")},
+            a.orden AS act_n, a.descripcion, a.arp, a.instructivos, a.codigo_documento, a.materiales, a.herramientas, a.epp, a.vehiculos,
+            an.orden AS an_n, an.rf, an.riesgo, an.consecuencia, array_to_string(an.controles, ', ') AS controles, an.verificado,
+            r.verificado_por, r.verificado_en
        FROM rit r
        LEFT JOIN actividad a ON a.rit_id = r.id
        LEFT JOIN analisis an ON an.actividad_id = a.id
@@ -410,4 +460,45 @@ export async function aportesExport(f: Filtros) {
     w.params,
   );
   return { aportes, recon };
+}
+
+/** Registra la verificación en terreno de los controles de una RIT ya enviada. */
+export async function guardarVerificacion(id: number, v: { por: string; obs: string; filas: { id: number; verificado: Verificacion }[] }): Promise<boolean> {
+  return (await db()).tx(async (q) => {
+    const [r] = await q(`UPDATE rit SET verificado_por = $2, verificado_en = now(), verificacion_obs = $3 WHERE id = $1 AND NOT eliminada RETURNING id`, [id, v.por, v.obs]);
+    if (!r) return false;
+    for (const f of v.filas)
+      await q(
+        `UPDATE analisis SET verificado = $2 WHERE id = $1 AND actividad_id IN (SELECT id FROM actividad WHERE rit_id = $3)`,
+        [f.id, f.verificado, id],
+      );
+    return true;
+  });
+}
+
+/** RIT recientes para la verificación en terreno: primero las pendientes. */
+export async function listarParaVerificar(dias = 7) {
+  const rows = await (await db()).query(
+    `SELECT r.id, r.fecha, r.turno, r.area, r.supervisor, r.eecc, r.centro_trabajo, r.verificado_en, r.verificado_por,
+            COUNT(an.id) FILTER (WHERE an.rf <> '')::int AS filas,
+            COUNT(an.id) FILTER (WHERE an.verificado = 'no')::int AS nos
+       FROM rit r LEFT JOIN actividad a ON a.rit_id = r.id LEFT JOIN analisis an ON an.actividad_id = a.id
+      WHERE NOT r.demo AND NOT r.eliminada AND r.fecha >= (now() AT TIME ZONE 'America/Santiago')::date - ${Number(dias)}
+      GROUP BY r.id
+      ORDER BY (r.verificado_en IS NOT NULL), r.fecha DESC, r.creado_en DESC
+      LIMIT 200`,
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    fecha: iso(r.fecha)!,
+    turno: String(r.turno ?? "").trim(),
+    area: String(r.area),
+    supervisor: String(r.supervisor),
+    eecc: String(r.eecc),
+    centro: String(r.centro_trabajo),
+    verificadoEn: r.verificado_en ? new Date(r.verificado_en as string).toISOString() : null,
+    verificadoPor: String(r.verificado_por ?? ""),
+    filas: Number(r.filas),
+    nos: Number(r.nos),
+  }));
 }

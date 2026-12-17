@@ -606,7 +606,15 @@ export const RF_BY_CODE: Record<string, RiesgoFatalidad> = Object.fromEntries(RF
  * aparezca en los catálogos ni en las estadísticas por RF.
  */
 export const RF_NA = "NA";
-export const RF_NA_NOMBRE = "No aplica Riesgo de Fatalidad";
+export const RF_NA_NOMBRE = "Otros tipos de riesgos";
 
 /** Código tal como se muestra en pantalla y en la cartilla. */
-export const etiquetaRf = (code: string) => (code === RF_NA ? "N/A" : code);
+export const etiquetaRf = (code: string) => (code === RF_NA ? "Otros" : code);
+/** Nombre que va en la columna «Nombre del RF» de la cartilla. */
+export const nombreRf = (code: string) => (code === RF_NA ? RF_NA_NOMBRE : RF_BY_CODE[code] ? `${code} · ${RF_BY_CODE[code].name}` : code);
+/** Texto del control en lenguaje simple (la cartilla no lleva códigos de RF). */
+export const textoControl = (c: string) => {
+  const m = /^(RF\d{2})-(CC[PM]\d)$/.exec(c);
+  const t = m ? RF_BY_CODE[m[1]]?.controles.find((x) => x.code === m[2])?.text : undefined;
+  return t ? { texto: t, mitigador: m![2].startsWith("CCM") } : { texto: c, mitigador: false };
+};

@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS rit (
   id               SERIAL PRIMARY KEY,
   creado_en        TIMESTAMPTZ NOT NULL DEFAULT now(),
   fecha            DATE        NOT NULL,
-  centro_trabajo   TEXT        NOT NULL DEFAULT 'División Radomiro Tomic',
+  centro_trabajo   TEXT        NOT NULL DEFAULT '',
   gerencia         TEXT        NOT NULL,
   superintendencia TEXT        NOT NULL DEFAULT '',
   area             TEXT        NOT NULL,
@@ -121,3 +121,43 @@ CREATE TABLE IF NOT EXISTS ajustes (
   clave  TEXT PRIMARY KEY,
   valor  TEXT NOT NULL
 );
+
+-- Cartilla SIGO-F-076 (versión corporativa, 14-12-2026).
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS lider_rit TEXT NOT NULL DEFAULT '';
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS dia_turno INTEGER;
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS dias_turno INTEGER;
+-- Condiciones de los trabajadores y el entorno: {clave: 'si' | 'no' | 'na'}.
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS condiciones JSONB NOT NULL DEFAULT '{}';
+-- Código de la hoja de asistencia por QR y firma del supervisor o líder de cuadrilla (PNG en base64).
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS codigo_asistencia TEXT NOT NULL DEFAULT '';
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS firma_supervisor TEXT NOT NULL DEFAULT '';
+-- Verificación en terreno posterior a la RIT.
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS verificado_por TEXT NOT NULL DEFAULT '';
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS verificado_en TIMESTAMPTZ;
+ALTER TABLE rit ADD COLUMN IF NOT EXISTS verificacion_obs TEXT NOT NULL DEFAULT '';
+ALTER TABLE actividad ADD COLUMN IF NOT EXISTS arp TEXT;
+ALTER TABLE actividad ADD COLUMN IF NOT EXISTS codigo_documento TEXT NOT NULL DEFAULT '';
+ALTER TABLE actividad ADD COLUMN IF NOT EXISTS vehiculos TEXT;
+-- Control implementado y verificado en terreno: 'si' | 'no' (NULL = aún sin verificar).
+ALTER TABLE analisis ADD COLUMN IF NOT EXISTS verificado TEXT;
+
+-- Asistencia por QR: el supervisor abre una hoja con un código y cada trabajador firma desde su celular.
+CREATE TABLE IF NOT EXISTS asistencia_hoja (
+  codigo     TEXT        PRIMARY KEY,
+  creado_en  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  cerrada    BOOLEAN     NOT NULL DEFAULT false,
+  rotulo     TEXT        NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS asistente (
+  id           SERIAL PRIMARY KEY,
+  codigo       TEXT             NOT NULL REFERENCES asistencia_hoja(codigo) ON DELETE CASCADE,
+  nombre       TEXT             NOT NULL,
+  rut          TEXT             NOT NULL,
+  firma        TEXT             NOT NULL,
+  lat          DOUBLE PRECISION,
+  lng          DOUBLE PRECISION,
+  precision_m  REAL,
+  creado_en    TIMESTAMPTZ      NOT NULL DEFAULT now(),
+  UNIQUE (codigo, rut)
+);
+CREATE INDEX IF NOT EXISTS asistente_codigo_idx ON asistente (codigo, creado_en);
