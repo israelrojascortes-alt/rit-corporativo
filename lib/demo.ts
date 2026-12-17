@@ -193,6 +193,14 @@ export async function generarDemo(cantidad = 150): Promise<number> {
       await q(`UPDATE rit SET verificado_por = 'Jefe de turno Demo', verificacion_obs = 'Segunda ronda: se corrigieron los controles pendientes' WHERE id = ANY($1::int[])`,
         [segunda.map((x) => Number(x.rit_id))]);
     }
+    // Requisitos verificados en terreno: en la primera ronda alguno queda en NO; en la segunda, todo corregido.
+    await q(`INSERT INTO verificacion_req (verificacion_id, actividad_id, item, resultado)
+               SELECT v.id, a.id, it.item, CASE WHEN v.por <> 'Jefe de turno Demo' AND random() < 0.06 THEN 'no' ELSE 'si' END
+                 FROM verificacion v JOIN rit r ON r.id = v.rit_id AND r.demo JOIN actividad a ON a.rit_id = r.id
+                CROSS JOIN LATERAL (VALUES ('arp', a.arp), ('instructivos', a.instructivos), ('materiales', a.materiales),
+                                           ('herramientas', a.herramientas), ('epp', a.epp), ('vehiculos', a.vehiculos)) AS it(item, val)
+                WHERE it.val IS DISTINCT FROM 'na'
+               ON CONFLICT DO NOTHING`);
     const rcs = rits.flatMap((x, i) => x.reconocimientos.map((c) => ({ rit_id: idRit[i], quien: c.quien, motivo: c.motivo })));
     if (rcs.length)
       await q(`INSERT INTO reconocimiento (rit_id, quien, motivo) SELECT rit_id, quien, motivo FROM json_to_recordset($1::json) AS x(rit_id int, quien text, motivo text)`, [JSON.stringify(rcs)]);

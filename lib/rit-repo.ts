@@ -2,7 +2,7 @@ import "server-only";
 import { normalizaGerencia } from "./gerencias";
 import { db } from "./db";
 import { normalizaPrep } from "./validacion";
-import { CONDICIONES } from "./validacion";
+import { CONDICIONES, ITEMS_PREPARACION } from "./validacion";
 import type { RitInput, ItemKey, RespuestaPrep, Turno, CondicionKey, Verificacion } from "./validacion";
 
 export type Analisis = { id: number; orden: number; rf: string; riesgo: string; consecuencia: string; controles: string[]; verificado: Verificacion };
@@ -470,7 +470,10 @@ export async function aportesExport(f: Filtros) {
 }
 
 /** Registra la verificación en terreno de los controles de una RIT ya enviada. */
-export async function guardarVerificacion(id: number, v: { por: string; obs: string; filas: { id: number; verificado: Verificacion }[] }): Promise<boolean> {
+export async function guardarVerificacion(
+  id: number,
+  v: { por: string; obs: string; filas: { id: number; verificado: Verificacion }[]; requisitos?: { actividadId: number; item: string; verificado: "si" | "no" }[] },
+): Promise<boolean> {
   return (await db()).tx(async (q) => {
     const [r] = await q(`UPDATE rit SET verificado_por = $2, verificado_en = now(), verificacion_obs = $3 WHERE id = $1 AND NOT eliminada RETURNING id`, [id, v.por, v.obs]);
     if (!r) return false;
@@ -483,6 +486,12 @@ export async function guardarVerificacion(id: number, v: { por: string; obs: str
       );
       if (an && f.verificado) await q(`INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado) VALUES ($1, $2, $3)`, [ver.id, f.id, f.verificado]);
     }
+    for (const r of v.requisitos ?? [])
+      await q(
+        `INSERT INTO verificacion_req (verificacion_id, actividad_id, item, resultado)
+         SELECT $1, a.id, $3, $4 FROM actividad a WHERE a.id = $2 AND a.rit_id = $5 ON CONFLICT DO NOTHING`,
+        [ver.id, r.actividadId, r.item, r.verificado, id],
+      );
     return true;
   });
 }
@@ -514,7 +523,11 @@ export async function listarParaVerificar(dias = 7, demo = false) {
   }));
 }
 
-export type VerificacionHist = { id: number; por: string; obs: string; creadoEn: string; si: number; no: number; resultados: Record<number, "si" | "no"> };
+export type VerificacionHist = {
+  id: number; por: string; obs: string; creadoEn: string; si: number; no: number; resultados: Record<number, "si" | "no">;
+  /** Requisitos de las actividades: clave «idActividad:item». */
+  reqSi: number; reqNo: number; requisitos: Record<string, "si" | "no">;
+};
 
 /** Historial de verificaciones de una RIT, de la más reciente a la más antigua. */
 export async function historialVerificaciones(ritId: number): Promise<VerificacionHist[]> {
@@ -522,8 +535,10 @@ export async function historialVerificaciones(ritId: number): Promise<Verificaci
   const vs = await d.query(`SELECT id, por, obs, creado_en FROM verificacion WHERE rit_id = $1 ORDER BY creado_en DESC, id DESC`, [ritId]);
   if (!vs.length) return [];
   const it = await d.query(`SELECT verificacion_id, analisis_id, resultado FROM verificacion_item WHERE verificacion_id = ANY($1::int[])`, [vs.map((v) => v.id)]);
+  const rq = await d.query(`SELECT verificacion_id, actividad_id, item, resultado FROM verificacion_req WHERE verificacion_id = ANY($1::int[])`, [vs.map((v) => v.id)]);
   return vs.map((v) => {
     const propios = it.filter((x) => x.verificacion_id === v.id);
+    const reqs = rq.filter((x) => x.verificacion_id === v.id);
     return {
       id: Number(v.id),
       por: String(v.por),
@@ -532,6 +547,9 @@ export async function historialVerificaciones(ritId: number): Promise<Verificaci
       si: propios.filter((x) => x.resultado === "si").length,
       no: propios.filter((x) => x.resultado === "no").length,
       resultados: Object.fromEntries(propios.map((x) => [Number(x.analisis_id), x.resultado as "si" | "no"])),
+      reqSi: reqs.filter((x) => x.resultado === "si").length,
+      reqNo: reqs.filter((x) => x.resultado === "no").length,
+      requisitos: Object.fromEntries(reqs.map((x) => [`${x.actividad_id}:${x.item}`, x.resultado as "si" | "no"])),
     };
   });
 }
@@ -545,14 +563,17 @@ export async function estadisticasVerificacion(f: Filtros) {
   const [tot] = await d.query(
     `WITH rr AS (SELECT r.id FROM rit r ${w.sql}),
           vv AS (SELECT v.* FROM verificacion v JOIN rr ON rr.id = v.rit_id),
-          ii AS (SELECT i.* FROM verificacion_item i JOIN vv ON vv.id = i.verificacion_id)
+          ii AS (SELECT i.* FROM verificacion_item i JOIN vv ON vv.id = i.verificacion_id),
+          qq AS (SELECT q.* FROM verificacion_req q JOIN vv ON vv.id = q.verificacion_id)
      SELECT (SELECT COUNT(*) FROM rr)::int AS rits,
             (SELECT COUNT(DISTINCT rit_id) FROM vv)::int AS rits_ver,
             (SELECT COUNT(*) FROM vv)::int AS verifs,
             (SELECT COUNT(*) FROM (SELECT rit_id FROM vv GROUP BY rit_id HAVING COUNT(*) > 1) x)::int AS multi,
             (SELECT COUNT(*) FROM ii WHERE resultado = 'si')::int AS si,
             (SELECT COUNT(*) FROM ii WHERE resultado = 'no')::int AS no,
-            (SELECT COUNT(DISTINCT por) FROM vv)::int AS verificadores`,
+            (SELECT COUNT(DISTINCT por) FROM vv)::int AS verificadores,
+            (SELECT COUNT(*) FROM qq WHERE resultado = 'si')::int AS req_si,
+            (SELECT COUNT(*) FROM qq WHERE resultado = 'no')::int AS req_no`,
     w.params,
   );
   const porGerencia = await d.query(
@@ -572,6 +593,11 @@ export async function estadisticasVerificacion(f: Filtros) {
       GROUP BY 1 ORDER BY (COUNT(*) FILTER (WHERE i.resultado = 'no')) DESC, COUNT(*) DESC`,
     w.params,
   );
+  const porRequisito = await d.query(
+    `SELECT q.item AS clave, COUNT(*) FILTER (WHERE q.resultado = 'si')::int AS si, COUNT(*) FILTER (WHERE q.resultado = 'no')::int AS no
+       FROM verificacion_req q JOIN verificacion v ON v.id = q.verificacion_id JOIN rit r ON r.id = v.rit_id ${w.sql} GROUP BY 1`,
+    w.params,
+  );
   const porDia = await d.query(
     `SELECT to_char((v.creado_en AT TIME ZONE 'America/Santiago')::date, 'YYYY-MM-DD') AS fecha, COUNT(*)::int AS n
        FROM verificacion v JOIN rit r ON r.id = v.rit_id ${w.sql} GROUP BY 1 ORDER BY 1`,
@@ -588,6 +614,11 @@ export async function estadisticasVerificacion(f: Filtros) {
   return {
     rits: Number(tot.rits), ritsVerificadas: Number(tot.rits_ver), verificaciones: Number(tot.verifs), multiples: Number(tot.multi),
     si: Number(tot.si), no: Number(tot.no), verificadores: Number(tot.verificadores),
+    reqSi: Number(tot.req_si), reqNo: Number(tot.req_no),
+    porRequisito: ITEMS_PREPARACION.map((it) => {
+      const x = porRequisito.find((y) => y.clave === it.key);
+      return { item: it.label, si: Number(x?.si ?? 0), no: Number(x?.no ?? 0) };
+    }),
     porGerencia: porGerencia.map(fila),
     porEecc: porEecc.map(fila),
     porRf: porRf.map((x) => ({ rf: String(x.clave), si: Number(x.si), no: Number(x.no) })),

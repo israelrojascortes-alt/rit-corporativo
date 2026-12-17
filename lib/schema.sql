@@ -188,3 +188,12 @@ INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado)
     JOIN actividad a ON a.rit_id = v.rit_id JOIN analisis an ON an.actividad_id = a.id
    WHERE an.verificado IN ('si', 'no') AND NOT EXISTS (SELECT 1 FROM verificacion_item i WHERE i.verificacion_id = v.id)
   ON CONFLICT DO NOTHING;
+
+-- Verificación en terreno de los requisitos de cada actividad (ARP, procedimiento, materiales, herramientas, EPP, vehículos).
+CREATE TABLE IF NOT EXISTS verificacion_req (
+  verificacion_id  INTEGER NOT NULL REFERENCES verificacion(id) ON DELETE CASCADE,
+  actividad_id     INTEGER NOT NULL REFERENCES actividad(id) ON DELETE CASCADE,
+  item             TEXT    NOT NULL,
+  resultado        TEXT    NOT NULL CHECK (resultado IN ('si', 'no')),
+  PRIMARY KEY (verificacion_id, actividad_id, item)
+);
