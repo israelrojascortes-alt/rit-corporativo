@@ -45,6 +45,9 @@ export type RitResumen = Pick<Rit, "id" | "creadoEn" | "fecha" | "turno" | "gere
   actividades: number;
   noPreparadas: number;
   verificada: boolean;
+  nVerificaciones: number;
+  /** Controles marcados NO en la última verificación. */
+  verNo: number;
 };
 
 /** vista "demo": panel de demostración (RIT ficticias); sin vista: datos reales. */
@@ -232,6 +235,8 @@ export async function listarRits(f: Filtros, limit = POR_PAGINA, offset = 0): Pr
   const w = where(f);
   const rows = await d.query(
     `SELECT r.id, r.creado_en, r.fecha, r.turno, r.gerencia, r.area, r.supervisor, r.n_asistentes, r.eecc, r.n_contrato, r.rfs, r.verificado_en,
+            (SELECT COUNT(*) FROM verificacion v WHERE v.rit_id = r.id)::int AS n_ver,
+            (SELECT COUNT(*) FROM actividad a2 JOIN analisis an2 ON an2.actividad_id = a2.id WHERE a2.rit_id = r.id AND an2.verificado = 'no')::int AS ver_no,
             COUNT(a.id)::int AS act,
             COUNT(a.id) FILTER (WHERE a.arp = 'no' OR a.instructivos = 'no' OR a.materiales = 'no' OR a.herramientas = 'no' OR a.epp = 'no' OR a.vehiculos = 'no')::int AS no_prep
        FROM rit r LEFT JOIN actividad a ON a.rit_id = r.id
@@ -256,6 +261,8 @@ export async function listarRits(f: Filtros, limit = POR_PAGINA, offset = 0): Pr
     actividades: Number(r.act),
     noPreparadas: Number(r.no_prep),
     verificada: !!r.verificado_en,
+    nVerificaciones: Number(r.n_ver ?? 0),
+    verNo: Number(r.ver_no ?? 0),
   }));
 }
 
@@ -467,11 +474,15 @@ export async function guardarVerificacion(id: number, v: { por: string; obs: str
   return (await db()).tx(async (q) => {
     const [r] = await q(`UPDATE rit SET verificado_por = $2, verificado_en = now(), verificacion_obs = $3 WHERE id = $1 AND NOT eliminada RETURNING id`, [id, v.por, v.obs]);
     if (!r) return false;
-    for (const f of v.filas)
-      await q(
-        `UPDATE analisis SET verificado = $2 WHERE id = $1 AND actividad_id IN (SELECT id FROM actividad WHERE rit_id = $3)`,
+    // Cada verificación queda en el historial; la RIT guarda además la última para la cartilla.
+    const [ver] = await q(`INSERT INTO verificacion (rit_id, por, obs) VALUES ($1, $2, $3) RETURNING id`, [id, v.por, v.obs]);
+    for (const f of v.filas) {
+      const [an] = await q(
+        `UPDATE analisis SET verificado = $2 WHERE id = $1 AND actividad_id IN (SELECT id FROM actividad WHERE rit_id = $3) RETURNING id`,
         [f.id, f.verificado, id],
       );
+      if (an && f.verificado) await q(`INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado) VALUES ($1, $2, $3)`, [ver.id, f.id, f.verificado]);
+    }
     return true;
   });
 }
@@ -501,4 +512,89 @@ export async function listarParaVerificar(dias = 7, demo = false) {
     filas: Number(r.filas),
     nos: Number(r.nos),
   }));
+}
+
+export type VerificacionHist = { id: number; por: string; obs: string; creadoEn: string; si: number; no: number; resultados: Record<number, "si" | "no"> };
+
+/** Historial de verificaciones de una RIT, de la más reciente a la más antigua. */
+export async function historialVerificaciones(ritId: number): Promise<VerificacionHist[]> {
+  const d = await db();
+  const vs = await d.query(`SELECT id, por, obs, creado_en FROM verificacion WHERE rit_id = $1 ORDER BY creado_en DESC, id DESC`, [ritId]);
+  if (!vs.length) return [];
+  const it = await d.query(`SELECT verificacion_id, analisis_id, resultado FROM verificacion_item WHERE verificacion_id = ANY($1::int[])`, [vs.map((v) => v.id)]);
+  return vs.map((v) => {
+    const propios = it.filter((x) => x.verificacion_id === v.id);
+    return {
+      id: Number(v.id),
+      por: String(v.por),
+      obs: String(v.obs ?? ""),
+      creadoEn: new Date(v.creado_en as string).toISOString(),
+      si: propios.filter((x) => x.resultado === "si").length,
+      no: propios.filter((x) => x.resultado === "no").length,
+      resultados: Object.fromEntries(propios.map((x) => [Number(x.analisis_id), x.resultado as "si" | "no"])),
+    };
+  });
+}
+
+/** Tablero de verificación en terreno, con los mismos filtros del panel. */
+export async function estadisticasVerificacion(f: Filtros) {
+  const d = await db();
+  const w = where(f);
+  const EMPRESA = `(CASE WHEN r.eecc = '' OR UPPER(r.eecc) LIKE 'CODELCO%' THEN 'CODELCO' ELSE r.eecc END)`;
+  const VER = `EXISTS (SELECT 1 FROM verificacion v WHERE v.rit_id = r.id)`;
+  const [tot] = await d.query(
+    `WITH rr AS (SELECT r.id FROM rit r ${w.sql}),
+          vv AS (SELECT v.* FROM verificacion v JOIN rr ON rr.id = v.rit_id),
+          ii AS (SELECT i.* FROM verificacion_item i JOIN vv ON vv.id = i.verificacion_id)
+     SELECT (SELECT COUNT(*) FROM rr)::int AS rits,
+            (SELECT COUNT(DISTINCT rit_id) FROM vv)::int AS rits_ver,
+            (SELECT COUNT(*) FROM vv)::int AS verifs,
+            (SELECT COUNT(*) FROM (SELECT rit_id FROM vv GROUP BY rit_id HAVING COUNT(*) > 1) x)::int AS multi,
+            (SELECT COUNT(*) FROM ii WHERE resultado = 'si')::int AS si,
+            (SELECT COUNT(*) FROM ii WHERE resultado = 'no')::int AS no,
+            (SELECT COUNT(DISTINCT por) FROM vv)::int AS verificadores`,
+    w.params,
+  );
+  const porGerencia = await d.query(
+    `SELECT r.gerencia AS clave, COUNT(*)::int AS rits, COUNT(*) FILTER (WHERE ${VER})::int AS ver
+       FROM rit r ${w.sql} GROUP BY 1 ORDER BY rits DESC, 1`,
+    w.params,
+  );
+  const porEecc = await d.query(
+    `SELECT ${EMPRESA} AS clave, COUNT(*)::int AS rits, COUNT(*) FILTER (WHERE ${VER})::int AS ver
+       FROM rit r ${w.sql} GROUP BY 1 ORDER BY rits DESC, 1`,
+    w.params,
+  );
+  const porRf = await d.query(
+    `SELECT an.rf AS clave, COUNT(*) FILTER (WHERE i.resultado = 'si')::int AS si, COUNT(*) FILTER (WHERE i.resultado = 'no')::int AS no
+       FROM rit r JOIN actividad a ON a.rit_id = r.id JOIN analisis an ON an.actividad_id = a.id
+       JOIN verificacion_item i ON i.analisis_id = an.id ${w.sql}
+      GROUP BY 1 ORDER BY (COUNT(*) FILTER (WHERE i.resultado = 'no')) DESC, COUNT(*) DESC`,
+    w.params,
+  );
+  const porDia = await d.query(
+    `SELECT to_char((v.creado_en AT TIME ZONE 'America/Santiago')::date, 'YYYY-MM-DD') AS fecha, COUNT(*)::int AS n
+       FROM verificacion v JOIN rit r ON r.id = v.rit_id ${w.sql} GROUP BY 1 ORDER BY 1`,
+    w.params,
+  );
+  const ultimas = await d.query(
+    `SELECT v.id, v.rit_id, v.por, v.obs, v.creado_en, r.area, r.gerencia, ${EMPRESA} AS empresa,
+            (SELECT COUNT(*) FROM verificacion_item i WHERE i.verificacion_id = v.id AND i.resultado = 'si')::int AS si,
+            (SELECT COUNT(*) FROM verificacion_item i WHERE i.verificacion_id = v.id AND i.resultado = 'no')::int AS no
+       FROM verificacion v JOIN rit r ON r.id = v.rit_id ${w.sql} ORDER BY v.creado_en DESC LIMIT 30`,
+    w.params,
+  );
+  const fila = (x: Record<string, unknown>) => ({ clave: String(x.clave ?? ""), rits: Number(x.rits), ver: Number(x.ver) });
+  return {
+    rits: Number(tot.rits), ritsVerificadas: Number(tot.rits_ver), verificaciones: Number(tot.verifs), multiples: Number(tot.multi),
+    si: Number(tot.si), no: Number(tot.no), verificadores: Number(tot.verificadores),
+    porGerencia: porGerencia.map(fila),
+    porEecc: porEecc.map(fila),
+    porRf: porRf.map((x) => ({ rf: String(x.clave), si: Number(x.si), no: Number(x.no) })),
+    porDia: porDia.map((x) => ({ fecha: String(x.fecha), n: Number(x.n) })),
+    ultimas: ultimas.map((x) => ({
+      id: Number(x.id), ritId: Number(x.rit_id), por: String(x.por), obs: String(x.obs ?? ""), creadoEn: new Date(x.creado_en as string).toISOString(),
+      area: String(x.area), gerencia: String(x.gerencia), empresa: String(x.empresa), si: Number(x.si), no: Number(x.no),
+    })),
+  };
 }

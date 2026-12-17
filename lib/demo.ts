@@ -172,6 +172,27 @@ export async function generarDemo(cantidad = 150): Promise<number> {
     const aps = rits.flatMap((x, i) => x.aportes.map((a) => ({ rit_id: idRit[i], propuesta: a.propuesta, responsable: a.responsable })));
     if (aps.length)
       await q(`INSERT INTO aporte (rit_id, propuesta, responsable) SELECT rit_id, propuesta, responsable FROM json_to_recordset($1::json) AS x(rit_id int, propuesta text, responsable text)`, [JSON.stringify(aps)]);
+    // Historial de verificaciones: la verificación de cada RIT verificada, y en una de cada tres una segunda
+    // ronda unas horas después en que lo que estaba en NO quedó corregido.
+    await q(`INSERT INTO verificacion (rit_id, por, obs, creado_en)
+               SELECT r.id, r.verificado_por, '', r.verificado_en - interval '3 hours' FROM rit r WHERE r.demo AND r.verificado_en IS NOT NULL`);
+    await q(`INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado)
+               SELECT v.id, an.id, an.verificado FROM verificacion v JOIN rit r ON r.id = v.rit_id AND r.demo
+                 JOIN actividad a ON a.rit_id = r.id JOIN analisis an ON an.actividad_id = a.id WHERE an.verificado IN ('si', 'no')`);
+    const segunda = await q(`INSERT INTO verificacion (rit_id, por, obs, creado_en)
+               SELECT r.id, 'Jefe de turno Demo', 'Segunda ronda: se corrigieron los controles pendientes', r.verificado_en FROM rit r
+                WHERE r.demo AND r.verificado_en IS NOT NULL AND (r.id % 3 = 0 OR EXISTS (SELECT 1 FROM actividad a JOIN analisis an ON an.actividad_id = a.id WHERE a.rit_id = r.id AND an.verificado = 'no'))
+               RETURNING id, rit_id`);
+    if (segunda.length) {
+      await q(`INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado)
+                 SELECT x.id, an.id, 'si' FROM json_to_recordset($1::json) AS x(id int, rit_id int)
+                   JOIN actividad a ON a.rit_id = x.rit_id JOIN analisis an ON an.actividad_id = a.id WHERE an.verificado IN ('si', 'no')`,
+        [JSON.stringify(segunda.map((x) => ({ id: Number(x.id), rit_id: Number(x.rit_id) })))]);
+      await q(`UPDATE analisis SET verificado = 'si' WHERE verificado = 'no' AND actividad_id IN (SELECT a.id FROM actividad a WHERE a.rit_id = ANY($1::int[]))`,
+        [segunda.map((x) => Number(x.rit_id))]);
+      await q(`UPDATE rit SET verificado_por = 'Jefe de turno Demo', verificacion_obs = 'Segunda ronda: se corrigieron los controles pendientes' WHERE id = ANY($1::int[])`,
+        [segunda.map((x) => Number(x.rit_id))]);
+    }
     const rcs = rits.flatMap((x, i) => x.reconocimientos.map((c) => ({ rit_id: idRit[i], quien: c.quien, motivo: c.motivo })));
     if (rcs.length)
       await q(`INSERT INTO reconocimiento (rit_id, quien, motivo) SELECT rit_id, quien, motivo FROM json_to_recordset($1::json) AS x(rit_id int, quien text, motivo text)`, [JSON.stringify(rcs)]);

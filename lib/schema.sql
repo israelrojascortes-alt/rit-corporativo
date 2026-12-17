@@ -161,3 +161,30 @@ CREATE TABLE IF NOT EXISTS asistente (
   UNIQUE (codigo, rut)
 );
 CREATE INDEX IF NOT EXISTS asistente_codigo_idx ON asistente (codigo, creado_en);
+
+-- Verificaciones en terreno: una RIT se puede verificar varias veces. Cada verificación guarda el resultado de cada control.
+-- (rit.verificado_* y analisis.verificado guardan la última, para mostrarla rápido en la cartilla.)
+CREATE TABLE IF NOT EXISTS verificacion (
+  id         SERIAL PRIMARY KEY,
+  rit_id     INTEGER     NOT NULL REFERENCES rit(id) ON DELETE CASCADE,
+  por        TEXT        NOT NULL,
+  obs        TEXT        NOT NULL DEFAULT '',
+  creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS verificacion_rit_idx ON verificacion (rit_id, creado_en);
+CREATE TABLE IF NOT EXISTS verificacion_item (
+  verificacion_id  INTEGER NOT NULL REFERENCES verificacion(id) ON DELETE CASCADE,
+  analisis_id      INTEGER NOT NULL REFERENCES analisis(id) ON DELETE CASCADE,
+  resultado        TEXT    NOT NULL CHECK (resultado IN ('si', 'no')),
+  PRIMARY KEY (verificacion_id, analisis_id)
+);
+CREATE INDEX IF NOT EXISTS verificacion_item_analisis_idx ON verificacion_item (analisis_id);
+-- Verificaciones guardadas antes de existir el historial: pasan a ser la primera verificación de su RIT.
+INSERT INTO verificacion (rit_id, por, obs, creado_en)
+  SELECT r.id, r.verificado_por, r.verificacion_obs, r.verificado_en FROM rit r
+   WHERE r.verificado_en IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verificacion v WHERE v.rit_id = r.id);
+INSERT INTO verificacion_item (verificacion_id, analisis_id, resultado)
+  SELECT v.id, an.id, an.verificado FROM verificacion v
+    JOIN actividad a ON a.rit_id = v.rit_id JOIN analisis an ON an.actividad_id = a.id
+   WHERE an.verificado IN ('si', 'no') AND NOT EXISTS (SELECT 1 FROM verificacion_item i WHERE i.verificacion_id = v.id)
+  ON CONFLICT DO NOTHING;
