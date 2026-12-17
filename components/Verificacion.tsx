@@ -1,0 +1,106 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { RF_BY_CODE, RF_NA, etiquetaRf, textoControl } from "@/lib/rf";
+import type { Rit } from "@/lib/rit-repo";
+import type { Verificacion as V } from "@/lib/validacion";
+
+/**
+ * Verificación posterior a la RIT: en terreno, quien verifica recorre cada riesgo de la cartilla
+ * y marca si sus controles quedaron implementados (SÍ / NO). Se guarda en la misma RIT.
+ */
+export function Verificacion({ rit }: { rit: Rit }) {
+  const router = useRouter();
+  const filas = rit.actividades.flatMap((a) => a.analisis.filter((x) => x.rf).map((x) => ({ a, x })));
+  const [marcas, setMarcas] = useState<Record<number, V>>(Object.fromEntries(filas.map(({ x }) => [x.id, x.verificado])));
+  const [por, setPor] = useState(rit.verificadoPor || "");
+  const [obs, setObs] = useState(rit.verificacionObs || "");
+  const [error, setError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const faltan = filas.filter(({ x }) => !marcas[x.id]).length;
+  const nos = filas.filter(({ x }) => marcas[x.id] === "no").length;
+
+  async function guardar() {
+    setError("");
+    if (por.trim().length < 3) return setError("Indique quién realiza la verificación.");
+    if (faltan) return setError(`Faltan ${faltan} control${faltan === 1 ? "" : "es"} por marcar.`);
+    setGuardando(true);
+    try {
+      const r = await fetch(`/api/rit/${rit.id}/verificacion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ por, obs, filas: filas.map(({ x }) => ({ id: x.id, verificado: marcas[x.id] })) }),
+      });
+      const d = await r.json();
+      if (!r.ok) return setError(d.error ?? "No se pudo guardar.");
+      router.push(`/rit/${rit.id}`);
+      router.refresh();
+    } catch {
+      setError("Sin conexión. Intente nuevamente.");
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5 pb-24">
+      <div className="card space-y-2 text-sm">
+        <p><b>{rit.area}</b> · {rit.supervisor} · {rit.eecc || "—"}</p>
+        <p className="text-grafito-medio">Recorra el área y confirme, para cada riesgo, si los controles definidos en la RIT están <b>implementados y verificados en terreno</b>. Un NO indica que hay que detener o corregir antes de continuar.</p>
+      </div>
+
+      {rit.actividades.map((a) => {
+        const propias = filas.filter((f) => f.a.id === a.id);
+        if (!propias.length) return null;
+        return (
+          <section key={a.id} className="card space-y-3">
+            <h2 className="section-title"><span className="text-naranjo-oscuro">{rit.turno}{a.orden}</span> {a.descripcion}</h2>
+            {propias.map(({ x }) => (
+              <div key={x.id} className={`space-y-2 rounded-lg p-3 ${marcas[x.id] === "no" ? "bg-naranjo-claro" : marcas[x.id] === "si" ? "bg-ok-claro" : "bg-grafito-claro"}`}>
+                <p className="text-sm font-bold">
+                  {x.rf === RF_NA ? <>Otros tipos de riesgos · <span className="font-normal">{x.riesgo}</span></> : <><span className="text-naranjo-oscuro">{etiquetaRf(x.rf)}</span> {RF_BY_CODE[x.rf]?.name}</>}
+                </p>
+                <ul className="list-disc space-y-0.5 pl-5 text-sm">
+                  {x.controles.map((c, i) => {
+                    const t = textoControl(c);
+                    return <li key={i}>{t.mitigador && <b className="text-naranjo-oscuro">CCM </b>}{t.texto}</li>;
+                  })}
+                </ul>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-grafito-medio">¿Control implementado y verificado en terreno?</span>
+                  <span className="flex gap-1.5">
+                    {(["si", "no"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={marcas[x.id] === v}
+                        onClick={() => setMarcas((m) => ({ ...m, [x.id]: m[x.id] === v ? null : v }))}
+                        className={`w-14 rounded-md border py-2 text-sm font-bold ${marcas[x.id] === v ? (v === "si" ? "border-ok bg-ok text-white" : "border-naranjo bg-naranjo text-white") : "border-grafito-linea bg-white text-grafito-medio"}`}
+                      >
+                        {v === "si" ? "SÍ" : "NO"}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </section>
+        );
+      })}
+
+      <section className="card grid gap-3 sm:grid-cols-2">
+        <label className="block"><span className="label">Verificado por (nombre y cargo) *</span><input className="input" value={por} maxLength={120} onChange={(e) => setPor(e.target.value)} /></label>
+        <label className="block"><span className="label">Observaciones</span><input className="input" value={obs} maxLength={1000} onChange={(e) => setObs(e.target.value)} placeholder="Acciones tomadas si hubo un NO" /></label>
+      </section>
+      {error && <p className="rounded-lg bg-naranjo-claro px-3 py-2 text-sm font-semibold text-naranjo-oscuro" role="alert">{error}</p>}
+
+      <div className="fixed inset-x-0 bottom-[49px] z-10 border-t border-grafito-linea bg-white/95 backdrop-blur md:bottom-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <p className="text-xs text-grafito-medio">{filas.length - faltan} de {filas.length} marcados{nos ? <b className="ml-1 text-naranjo-oscuro">· {nos} NO</b> : null}</p>
+          <button type="button" className="btn-primary" disabled={guardando} onClick={guardar}>{guardando ? "Guardando…" : "Guardar verificación"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

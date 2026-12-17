@@ -7,11 +7,18 @@ import { CartillaPreview } from "./CartillaPreview";
 import { CartillaPanel } from "./CartillaPanel";
 import { CartillaFoco, type Foco } from "./CartillaFoco";
 import { Selector } from "./Selector";
+import { HojaAsistencia } from "./HojaAsistencia";
+import { FirmaPad } from "./FirmaPad";
+import { CENTROS_TRABAJO, CENTRO_PILOTO } from "@/lib/centros";
 import { gerenciaConocida, normalizaGerencia } from "@/lib/gerencias";
 import { CATALOGO_VACIO, CODELCO, esCodelco, resumirServicio, subcontrato, type Catalogo, type ItemCatalogo } from "@/lib/catalogo-tipos";
 import { agregarPendiente } from "@/lib/pendientes";
 import {
   CONTROL_DE_CATALOGO,
+  CONDICIONES,
+  condicionesConNo,
+  condicionesVacias,
+  type CondicionKey,
   MAX_CONTROLES_POR_RIESGO,
   ITEMS_PREPARACION,
   RESPUESTAS_PREP,
@@ -30,7 +37,7 @@ import {
 } from "@/lib/validacion";
 
 type FormRit = Omit<RitInput, "turno"> & { turno: Turno | "" };
-const DRAFT_KEY = "rit-borrador-v2";
+const DRAFT_KEY = "rit-borrador-sigo-f-076";
 /** Marca un control del formulario con la zona de la cartilla que modifica (para la vista en vivo enfocada). */
 const f = (sel: string, titulo: string) => ({ "data-foco": sel, "data-foco-titulo": titulo });
 const enAct = (i: number, c: string) => c.split(",").map((x) => `tr[data-act="${i}"] [data-c~="${x.trim()}"]`).join(", ");
@@ -60,21 +67,30 @@ const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).
 
 const nuevaActividad = (): ActividadInput => ({
   descripcion: "",
+  arp: null,
   instructivos: null,
+  codigoDocumento: "",
   materiales: null,
   herramientas: null,
   epp: null,
+  vehiculos: null,
   analisis: [{ rf: "", riesgo: "", consecuencia: "", controles: [] }],
 });
 
 const inicial = (): FormRit => ({
   fecha: hoy(),
   turno: "",
-  centroTrabajo: "División Radomiro Tomic",
+  centroTrabajo: "",
   gerencia: "",
   superintendencia: "",
   area: "",
   supervisor: "",
+  liderRit: "",
+  diaTurno: 0,
+  diasTurno: 0,
+  condiciones: condicionesVacias(),
+  codigoAsistencia: "",
+  firmaSupervisor: "",
   nAsistentes: 0,
   eecc: "",
   nContrato: "",
@@ -175,12 +191,16 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
         // Borradores de versiones anteriores guardaban true/false en los ítems de preparación.
         const guardado: FormRit = {
           ...crudo,
+          condiciones: { ...condicionesVacias(), ...(crudo.condiciones ?? {}) },
           actividades: (crudo.actividades ?? []).map((a) => ({
+            ...nuevaActividad(),
             ...a,
+            arp: normalizaPrep(a.arp),
             instructivos: normalizaPrep(a.instructivos),
             materiales: normalizaPrep(a.materiales),
             herramientas: normalizaPrep(a.herramientas),
             epp: normalizaPrep(a.epp),
+            vehiculos: normalizaPrep(a.vehiculos),
           })),
         };
         setRit(guardado);
@@ -232,7 +252,7 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
         k === i ? { ...a, analisis: a.analisis.map((x, m) => (m === j ? { ...x, ...patch } : x)) } : a,
       );
       // Si se elige un RF en el análisis, se marca automáticamente como RF del turno.
-      const rfs = patch.rf && patch.rf !== RF_NA && !r.rfs.includes(patch.rf) ? [...r.rfs.filter((c) => c !== RF_NA), patch.rf].sort() : r.rfs;
+      const rfs = patch.rf && !r.rfs.includes(patch.rf) ? [...r.rfs, patch.rf].sort() : r.rfs;
       return { ...r, actividades, rfs };
     });
 
@@ -255,10 +275,10 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
     if (!v) return null;
     const canon = normalizaGerencia(v);
     const mapeada = gerenciaConocida(v) || listaGerencias.some((g) => normalizaGerencia(g).toLowerCase() === canon.toLowerCase());
-    if (!mapeada) return { ok: false, texto: `No reconocemos «${v}». Revise la escritura o elija una gerencia de la lista.` };
+    if (!mapeada) return rit.centroTrabajo && !igual(rit.centroTrabajo, CENTRO_PILOTO) ? null : { ok: false, texto: `No reconocemos «${v}». Revise la escritura o elija una gerencia de la lista.` };
     if (canon.toLowerCase() !== v.toLowerCase()) return { ok: true, texto: `Se guardará como «${canon}».` };
     return null;
-  }, [rit.gerencia, listaGerencias]);
+  }, [rit.gerencia, rit.centroTrabajo, listaGerencias]);
   const listaSup = useMemo(() => {
     const d = catalogo.superintendencias.filter((s) => !rit.gerencia || igual(s.gerencia, rit.gerencia));
     return unicos((d.length ? d : catalogo.superintendencias).map((s) => s.valor));
@@ -352,12 +372,17 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
   };
   const esPersonalCodelco = esCodelco(rit.eecc);
 
-  // «No aplica» es excluyente: marcarlo borra los RF marcados, y marcar un RF borra el «No aplica».
+  // «Otros tipos de riesgos» convive con los RF: un turno puede tener actividades con y sin RF.
   const toggleRf = (code: string) => {
     if (rit.rfs.includes(code)) return set("rfs", rit.rfs.filter((c) => c !== code));
-    if (code === RF_NA) return set("rfs", [RF_NA]);
-    set("rfs", [...rit.rfs.filter((c) => c !== RF_NA), code].sort());
+    set("rfs", [...rit.rfs, code].sort());
   };
+  const setCond = (k: CondicionKey, v: RespuestaPrep) => setRit((r) => ({ ...r, condiciones: { ...r.condiciones, [k]: v } }));
+  const [firmados, setFirmados] = useState(0);
+  const rotuloAsistencia = [rit.area, rit.supervisor && `Sup. ${rit.supervisor}`, rit.eecc, rit.fecha && new Date(rit.fecha + "T12:00:00").toLocaleDateString("es-CL"), rit.turno && `Turno ${rit.turno}`]
+    .filter(Boolean)
+    .join(" · ");
+  const esPiloto = !rit.centroTrabajo || igual(rit.centroTrabajo, CENTRO_PILOTO);
 
   // Sin señal: la RIT validada se guarda en este equipo y se envía sola cuando vuelve la conexión.
   const guardarSinRed = () => {
@@ -476,10 +501,10 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
       )}
 
       {/* 1 · Identificación */}
-      <section className="card space-y-4" {...f('[data-k="centroTrabajo"], [data-k="nombreContrato"]', "Identificación")}>
+      <section className="card space-y-4" {...f('[data-k~="centroTrabajo"], [data-k~="nombreContrato"]', "Identificación")}>
         <h2 className="section-title">1 · Identificación</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Campo label="Fecha" foco={f('[data-k="fecha"]', "Fecha")}><input type="date" className="input" value={rit.fecha} onChange={(e) => set("fecha", e.target.value)} /></Campo>
+          <Campo label="Fecha" foco={f('[data-k~="fecha"]', "Fecha")}><input type="date" className="input" value={rit.fecha} onChange={(e) => set("fecha", e.target.value)} /></Campo>
           <div {...f('[data-c="banda"]', "Turno")}>
             <span className="label">Turno *</span>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Turno">
@@ -497,8 +522,10 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
               ))}
             </div>
           </div>
-          <Campo label="Centro de trabajo" foco={f('[data-k="centroTrabajo"]', "Centro de trabajo")}><input className="input" value={rit.centroTrabajo} onChange={(e) => set("centroTrabajo", e.target.value)} /></Campo>
-          <Campo label="Gerencia *" foco={f('[data-k="gerencia"]', "Gerencia")}>
+          <Campo label="Centro de trabajo *" foco={f('[data-k~="centroTrabajo"]', "Centro de trabajo")}>
+            <Selector valor={rit.centroTrabajo} onChange={(v) => set("centroTrabajo", v)} opciones={CENTROS_TRABAJO.map((v) => ({ valor: v }))} placeholder="División o centro de trabajo" />
+          </Campo>
+          <Campo label="Gerencia *" foco={f('[data-k~="gerencia"]', "Gerencia")}>
             {/* El aviso va sobre el campo: la lista desplegable tapa lo que queda debajo. */}
             {avisoGerencia && (
               <span className={`mb-1 block text-xs font-semibold ${avisoGerencia.ok ? "text-grafito-medio" : "text-naranjo-oscuro"}`}>
@@ -507,13 +534,31 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
             )}
             <Selector valor={rit.gerencia} onChange={(v) => set("gerencia", v)} opciones={listaGerencias.map((v) => ({ valor: v }))} placeholder="Elija o escriba" />
           </Campo>
-          <Campo label="Superintendencia / Dirección" foco={f('[data-k="superintendencia"]', "Superintendencia / Dirección")}><Selector valor={rit.superintendencia} onChange={(v) => set("superintendencia", v)} opciones={listaSup.map((v) => ({ valor: v }))} placeholder="Elija o escriba" /></Campo>
-          <Campo label="Área / Frente de trabajo *" className="sm:col-span-2" foco={f('[data-k="area"]', "Área / Frente de trabajo")}><input className="input" maxLength={160} value={rit.area} onChange={(e) => set("area", e.target.value)} /></Campo>
-          <Campo label="Supervisor a cargo *" foco={f('[data-k="supervisor"]', "Supervisor a cargo")}><input className="input" maxLength={120} value={rit.supervisor} onChange={(e) => set("supervisor", e.target.value)} autoComplete="name" /></Campo>
-          <Campo label="N.º de asistentes *" foco={f('[data-k="nAsistentes"]', "N.º de asistentes")}>
-            <input type="number" inputMode="numeric" min={1} className="input" value={rit.nAsistentes || ""} onChange={(e) => set("nAsistentes", Number(e.target.value))} />
+          <Campo label="Superintendencia / Dirección" foco={f('[data-k~="superintendencia"]', "Superintendencia / Dirección")}><Selector valor={rit.superintendencia} onChange={(v) => set("superintendencia", v)} opciones={listaSup.map((v) => ({ valor: v }))} placeholder="Elija o escriba" /></Campo>
+          <Campo label="Área / Frente de trabajo *" className="sm:col-span-2" foco={f('[data-k~="area"]', "Área / Frente de trabajo")}><input className="input" maxLength={160} value={rit.area} onChange={(e) => set("area", e.target.value)} /></Campo>
+          <Campo label="Nombre supervisor o líder de cuadrilla *" foco={f('[data-k~="supervisor"]', "Supervisor o líder de cuadrilla")}><input className="input" maxLength={120} value={rit.supervisor} onChange={(e) => set("supervisor", e.target.value)} autoComplete="name" /></Campo>
+          <Campo label="Nombre trabajador que dirige la RIT *" foco={f('[data-k~="liderRit"]', "Trabajador que dirige la RIT")}>
+            <input className="input" maxLength={120} value={rit.liderRit} onChange={(e) => set("liderRit", e.target.value)} />
+            {rit.supervisor && !rit.liderRit && (
+              <button type="button" className="mt-1 text-xs font-semibold text-naranjo-oscuro underline" onClick={() => set("liderRit", rit.supervisor)}>La dirige el supervisor</button>
+            )}
           </Campo>
-          <Campo label="Empresa" foco={f('[data-k="eecc"]', "Empresa")}>
+          <Campo label="Día de turno *" foco={f('[data-k~="diaTurno"]', "Día de turno")}>
+            <div className="flex items-center gap-2 text-sm">
+              <span>Día</span>
+              <input type="number" inputMode="numeric" min={1} max={31} className="input w-16 text-center" value={rit.diaTurno || ""} onChange={(e) => set("diaTurno", Number(e.target.value))} />
+              <span>de</span>
+              <input type="number" inputMode="numeric" min={1} max={31} className="input w-16 text-center" value={rit.diasTurno || ""} onChange={(e) => set("diasTurno", Number(e.target.value))} />
+              <span className="whitespace-nowrap">días</span>
+            </div>
+          </Campo>
+          <Campo label="N.º de asistentes *" foco={f('[data-k~="nAsistentes"]', "N.º de asistentes")}>
+            <input type="number" inputMode="numeric" min={1} className="input" value={rit.nAsistentes || ""} onChange={(e) => set("nAsistentes", Number(e.target.value))} />
+            {rit.codigoAsistencia && firmados > 0 && firmados !== rit.nAsistentes && (
+              <button type="button" className="mt-1 text-xs font-semibold text-naranjo-oscuro underline" onClick={() => set("nAsistentes", firmados)}>Usar los {firmados} que firmaron por QR</button>
+            )}
+          </Campo>
+          <Campo label="Empresa" foco={f('[data-k~="eecc"]', "Empresa")}>
             <div className="flex gap-2">
               <div className="min-w-0 flex-1">
                 <Selector valor={rit.eecc} onChange={elegirEecc} opciones={listaEecc} placeholder="EECC o CODELCO · elija o escriba" />
@@ -525,7 +570,7 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
               )}
             </div>
           </Campo>
-          <Campo label="N.º de contrato / subcontrato (SC · SE)" foco={f('[data-k="nContrato"]', "N.º de contrato")}>
+          <Campo label="N.º de contrato / subcontrato (SC · SE)" foco={f('[data-k~="nContrato"]', "N.º de contrato")}>
             <Selector
               valor={esPersonalCodelco ? "" : rit.nContrato}
               onChange={elegirContrato}
@@ -534,15 +579,36 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
               placeholder={esPersonalCodelco ? "No aplica · personal Codelco" : "Elija o escriba"}
             />
           </Campo>
-          <Campo label="Servicio del contrato" className="sm:col-span-2" foco={f('[data-k="nombreContrato"]', "Servicio del contrato")}><input className="input disabled:bg-grafito-claro" maxLength={200} value={rit.nombreContrato} onChange={(e) => set("nombreContrato", e.target.value)} disabled={esPersonalCodelco} placeholder={esPersonalCodelco ? "No aplica" : "Se completa al elegir el contrato"} /></Campo>
+          <Campo label="Servicio del contrato" className="sm:col-span-2" foco={f('[data-k~="nombreContrato"]', "Servicio del contrato")}><input className="input disabled:bg-grafito-claro" maxLength={200} value={rit.nombreContrato} onChange={(e) => set("nombreContrato", e.target.value)} disabled={esPersonalCodelco} placeholder={esPersonalCodelco ? "No aplica" : "Se completa al elegir el contrato"} /></Campo>
         </div>
-        <p className="text-xs text-grafito-medio">Gerencia, superintendencia, empresa y contrato muestran sugerencias; al elegir el contrato o subcontrato (SC/SE) se completan los demás datos. Para personal propio elija CODELCO. Si no encuentra la suya, escríbala.</p>
+        <p className="text-xs text-grafito-medio">
+          {esPiloto
+            ? "Gerencia, superintendencia, empresa y contrato muestran sugerencias de la división piloto; al elegir el contrato o subcontrato (SC/SE) se completan los demás datos. Para personal propio elija CODELCO. Si no encuentra la suya, escríbala."
+            : "Escriba la gerencia, superintendencia, empresa y contrato de su centro de trabajo. Para personal propio elija CODELCO."}
+        </p>
+      </section>
+
+      {/* 2 · Condiciones de los trabajadores y el entorno */}
+      <section className="card space-y-3" {...f('[data-z="cond"]', "Condiciones de los trabajadores y el entorno")}>
+        <h2 className="section-title">2 · Condiciones de los trabajadores y el entorno</h2>
+        <div className="space-y-2">
+          {CONDICIONES.map((c, k) => (
+            <div key={c.key} {...f(`[data-cond="${c.key}"]`, `Condición ${k + 1}`)}>
+              <SiNo label={`${k + 1}. ${c.texto}`} value={rit.condiciones[c.key]} conNa={c.na} onChange={(v) => setCond(c.key, v)} />
+            </div>
+          ))}
+        </div>
+        {condicionesConNo(rit.condiciones) > 0 && (
+          <p className="rounded-lg bg-naranjo-claro px-3 py-2 text-sm font-semibold text-naranjo-oscuro">
+            Hay condiciones marcadas NO: resuélvalas con la cuadrilla antes de iniciar el trabajo.
+          </p>
+        )}
       </section>
 
       {/* 2 · RF del turno */}
       <section className="card space-y-3" {...f('[data-z="rf"]', "Riesgos de fatalidad del turno")}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="section-title">2 · Riesgos de fatalidad presentes en el turno</h2>
+          <h2 className="section-title">3 · Riesgos de fatalidad presentes en el turno</h2>
           <span className="text-xs text-grafito-medio">{rit.rfs.length} marcados</span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -567,20 +633,20 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
         {/* Turnos sin ningún RF presente: excluyente con los de arriba */}
         <button
           type="button"
-          {...f(`[data-rf="${RF_NA}"]`, `N/A · ${RF_NA_NOMBRE}`)}
+          {...f(`[data-rf="${RF_NA}"]`, RF_NA_NOMBRE)}
           onClick={() => toggleRf(RF_NA)}
           aria-pressed={rit.rfs.includes(RF_NA)}
           className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition ${rit.rfs.includes(RF_NA) ? "border-grafito bg-grafito-claro" : "border-grafito-linea bg-white hover:bg-grafito-claro"}`}
         >
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 text-[11px] font-bold ${rit.rfs.includes(RF_NA) ? "border-grafito bg-grafito text-white" : "border-grafito"}`}>{rit.rfs.includes(RF_NA) ? "✓" : ""}</span>
-          <span className="w-11 shrink-0 font-bold text-grafito">N/A</span>
-          <span>{RF_NA_NOMBRE} en este turno</span>
+          <span className="w-11 shrink-0 font-bold text-grafito">Otros</span>
+          <span>{RF_NA_NOMBRE} <span className="text-grafito-medio">(actividades sin RF: se indican sus riesgos generales y controles)</span></span>
         </button>
       </section>
 
       {/* 3 · Actividades */}
       <section className="card space-y-4">
-        <h2 className="section-title">3 · Actividades del turno · ¿Estamos preparados?</h2>
+        <h2 className="section-title">4 · Actividades · Revisión de requisitos y análisis de riesgos</h2>
         <p className="text-sm text-grafito-medio">
           {rit.turno ? <>Turno <b>{rit.turno}</b> · {rit.actividades.length} de {MAX_ACTIVIDADES_POR_TURNO} actividades</> : "Elija el turno en la sección 1."}
         </p>
@@ -597,9 +663,18 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
             </div>
             <textarea {...f(enAct(i, "desc"), `Actividad ${turno}${i + 1} · descripción`)} maxLength={1000} className="input min-h-[64px]" placeholder="Describa la actividad (igual que en la ART)" value={a.descripcion} onChange={(e) => updAct(i, { descripcion: e.target.value })} />
 
+            <p className="eyebrow">Revisión de requisitos</p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {ITEMS_PREPARACION.map((it) => (
-                <SiNo key={it.key} label={it.label} value={a[it.key]} onChange={(v) => updAct(i, { [it.key]: v } as Partial<Record<ItemKey, RespuestaPrep>>)} />
+                <div key={it.key} className={it.key === "instructivos" ? "space-y-1.5" : ""}>
+                  <SiNo label={it.label} value={a[it.key]} conNa={it.na} onChange={(v) => updAct(i, { [it.key]: v } as Partial<Record<ItemKey, RespuestaPrep>>)} />
+                  {it.key === "instructivos" && (
+                    <label className="flex items-center gap-2 rounded-lg border border-grafito-linea px-3 py-1.5">
+                      <span className="shrink-0 text-sm font-medium">Código documento:</span>
+                      <input className="w-full min-w-0 border-0 bg-transparent py-1 text-[15px] outline-none" maxLength={80} placeholder="ej. PRO-MIN-045" value={a.codigoDocumento} onChange={(e) => updAct(i, { codigoDocumento: e.target.value })} />
+                    </label>
+                  )}
+                </div>
               ))}
             </div>
             {noPreparada(a) && (
@@ -609,12 +684,12 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
             )}
 
             <div className="space-y-3">
-              <p className="eyebrow">Análisis de riesgo y controles</p>
+              <p className="eyebrow">Análisis de riesgos de fatalidad y controles críticos</p>
               {a.analisis.map((an, j) => {
                 const rf = RF_BY_CODE[an.rf];
                 return (
                   <div key={j} className="space-y-2 rounded-lg bg-grafito-claro p-3" {...f(enAn(i, j, "rf, riesgo"), `Actividad ${turno}${i + 1} · riesgo ${j + 1}`)}>
-                    <div className="grid gap-2 sm:grid-cols-[160px_1fr]">
+                    <div className="grid gap-2">
                       <select
                         className="input"
                         value={an.rf}
@@ -624,17 +699,18 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
                           updAn(i, j, { rf: code, controles: [], riesgo: an.riesgo && an.rf === code ? an.riesgo : ev });
                         }}
                       >
-                        <option value="">RF N.º…</option>
-                        <option value={RF_NA}>N/A · No aplica RF</option>
+                        <option value="">Nombre del RF…</option>
+                        <option value={RF_NA}>{RF_NA_NOMBRE} (sin RF)</option>
                         {RF.map((r) => (
                           <option key={r.code} value={r.code}>{r.code} · {r.name}</option>
                         ))}
                       </select>
-                      <input className="input" maxLength={1000} placeholder="Riesgo / evento top" value={an.riesgo} onChange={(e) => updAn(i, j, { riesgo: e.target.value })} />
+                      {an.rf === RF_NA && (
+                        <input className="input" maxLength={1000} placeholder="Riesgo general de la actividad (ej. golpes, caídas al mismo nivel, exposición a polvo)" value={an.riesgo} onChange={(e) => updAn(i, j, { riesgo: e.target.value })} />
+                      )}
                     </div>
-                    <input {...f(enAn(i, j, "cons"), `Actividad ${turno}${i + 1} · consecuencia ${j + 1}`)} className="input" maxLength={1000} placeholder="Consecuencia" value={an.consecuencia} onChange={(e) => updAn(i, j, { consecuencia: e.target.value })} />
                     <fieldset {...f(enAn(i, j, "ctrl"), `Actividad ${turno}${i + 1} · controles críticos ${j + 1}`)}>
-                      <legend className="label">Controles críticos verificados</legend>
+                      <legend className="label">{an.rf === RF_NA ? "Controles del riesgo (en palabras del trabajador)" : "Controles críticos (CCP), mitigadores (CCM) y otros controles"}</legend>
                       {rf && (
                         <div className="grid gap-1.5">
                           {rf.controles.map((c) => {
@@ -658,6 +734,7 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
                       )}
                       <ControlesPropios valores={an.controles} onChange={(v) => updAn(i, j, { controles: v })} />
                     </fieldset>
+                    {an.rf && <p className="text-xs text-grafito-medio">«Control implementado y verificado en terreno» se marca después, en la verificación de la RIT.</p>}
                     {a.analisis.length > 1 && (
                       <button type="button" className="text-xs font-semibold text-grafito-medio underline" onClick={() => updAct(i, { analisis: a.analisis.filter((_, m) => m !== j) })}>
                         Quitar fila de análisis
@@ -684,8 +761,7 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
 
       {/* 4 · Aportes y reconocimientos */}
       <section className="card space-y-4" {...f('[data-z="aportes"], [data-z="recon"]', "Aportes y reconocimientos")}>
-        <h2 className="section-title">4 · Aportes a la gestión de riesgos <span className="text-sm font-normal italic text-grafito-medio">(último día)</span></h2>
-        <p className="text-xs text-grafito-medio">El responsable del aporte es el supervisor. Los reconocimientos se registran al término del turno.</p>
+        <h2 className="section-title">5 · Mejoras a la gestión de riesgos <span className="text-sm font-normal italic text-grafito-medio">(a lo menos el último día del turno)</span></h2>
         {rit.aportes.map((ap, k) => (
           <div key={k} className="grid gap-2 rounded-lg bg-grafito-claro p-3 sm:grid-cols-[1fr_200px_160px_auto]" {...f(`[data-z="aportes"] tr[data-i="${k}"]`, `Aporte ${k + 1}`)}>
             <input className="input" maxLength={1000} placeholder="Propuesta" value={ap.propuesta} onChange={(e) => set("aportes", rit.aportes.map((x, m) => (m === k ? { ...x, propuesta: e.target.value } : x)))} />
@@ -694,9 +770,9 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
             <button type="button" className="text-xs font-semibold text-grafito-medio underline" onClick={() => set("aportes", rit.aportes.filter((_, m) => m !== k))}>Quitar</button>
           </div>
         ))}
-        <button type="button" className="btn-ghost" onClick={() => set("aportes", [...rit.aportes, { propuesta: "", responsable: rit.supervisor, fecha: "" }])}>+ Agregar aporte</button>
+        <button type="button" className="btn-ghost" onClick={() => set("aportes", [...rit.aportes, { propuesta: "", responsable: rit.supervisor, fecha: "" }])}>+ Agregar mejora</button>
 
-        <h2 className="section-title pt-2">5 · Reconocimientos <span className="text-sm font-normal italic text-grafito-medio">(último día)</span></h2>
+        <h2 className="section-title pt-2">6 · Reconocimientos <span className="text-sm font-normal italic text-grafito-medio">(a lo menos el último día del turno)</span></h2>
         {rit.reconocimientos.map((rc, k) => (
           <div key={k} className="grid gap-2 rounded-lg bg-grafito-claro p-3 sm:grid-cols-[220px_1fr_auto]" {...f(`[data-z="recon"] tr[data-i="${k}"]`, `Reconocimiento ${k + 1}`)}>
             <input className="input" maxLength={120} placeholder="Quién" value={rc.quien} onChange={(e) => set("reconocimientos", rit.reconocimientos.map((x, m) => (m === k ? { ...x, quien: e.target.value } : x)))} />
@@ -705,6 +781,26 @@ export default function RitForm({ catalogo = CATALOGO_VACIO }: { catalogo?: Cata
           </div>
         ))}
         <button type="button" className="btn-ghost" {...f('[data-z="recon"]', "Reconocimientos")} onClick={() => set("reconocimientos", [...rit.reconocimientos, { quien: "", motivo: "" }])}>+ Agregar reconocimiento</button>
+      </section>
+
+      {/* 7 · Listado de asistentes */}
+      <section id="asistentes" className="card scroll-mt-4 space-y-4" {...f('[data-z="asistentes"]', "Listado de asistentes al RIT")}>
+        <h2 className="section-title">7 · Listado de asistentes al RIT</h2>
+        {rit.codigoAsistencia ? (
+          <HojaAsistencia codigo={rit.codigoAsistencia} rotulo={rotuloAsistencia} onCantidad={setFirmados} />
+        ) : (
+          <div className="space-y-3 rounded-xl border-2 border-dashed border-naranjo/50 bg-naranjo-claro/40 p-4">
+            <p className="text-sm">En vez de pasar la hoja de papel, muestre un <b>código QR</b>: cada trabajador firma desde su celular con nombre, RUT, firma, hora y ubicación, y el listado se llena solo.</p>
+            <button type="button" className="btn-primary" onClick={() => set("codigoAsistencia", nuevoCodigo())}>Iniciar asistencia con QR</button>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-[1fr_1fr] sm:items-start" {...f('[data-k~="firmaSupervisor"]', "Firma del supervisor")}>
+          <div>
+            <span className="label">Firma del supervisor o líder de cuadrilla</span>
+            <p className="text-sm font-semibold">{rit.supervisor || "—"}</p>
+          </div>
+          <FirmaPad valor={rit.firmaSupervisor} onChange={(v) => set("firmaSupervisor", v)} alto={140} etiqueta="Firma del supervisor" />
+        </div>
       </section>
 
       {/* Barra de envío */}
@@ -874,7 +970,7 @@ function ControlesPropios({ valores, onChange }: { valores: string[]; onChange: 
   );
 }
 
-function SiNo({ label, value, onChange }: { label: string; value: RespuestaPrep; onChange: (v: RespuestaPrep) => void }) {
+function SiNo({ label, value, onChange, conNa = true }: { label: string; value: RespuestaPrep; onChange: (v: RespuestaPrep) => void; conNa?: boolean }) {
   const colores: Record<string, string> = {
     si: "bg-ok text-white border-ok",
     no: "bg-naranjo text-white border-naranjo",
@@ -891,7 +987,7 @@ function SiNo({ label, value, onChange }: { label: string; value: RespuestaPrep;
   return (
     <div className="flex items-center justify-between gap-2 rounded-lg border border-grafito-linea px-3 py-2">
       <span className="text-sm font-medium">{label}</span>
-      <span className="flex gap-1.5">{RESPUESTAS_PREP.map(opt)}</span>
+      <span className="flex shrink-0 gap-1.5">{RESPUESTAS_PREP.filter((v) => conNa || v !== "na").map(opt)}</span>
     </div>
   );
 }

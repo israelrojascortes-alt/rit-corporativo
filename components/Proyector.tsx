@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Cartilla, CARTILLA_ANCHO_PX, type CartillaData } from "./Cartilla";
 import { zonaDe, type Rect } from "./CartillaFoco";
 import { Qr } from "./Qr";
-import { normalizaPrep } from "@/lib/validacion";
+import { CONDICIONES, normalizaPrep } from "@/lib/validacion";
 
 const arr = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 
@@ -20,6 +20,12 @@ function normalizar(d: Record<string, unknown>): CartillaData {
     superintendencia: txt("superintendencia"),
     area: txt("area"),
     supervisor: txt("supervisor"),
+    liderRit: txt("liderRit"),
+    diaTurno: typeof d.diaTurno === "number" ? d.diaTurno : 0,
+    diasTurno: typeof d.diasTurno === "number" ? d.diasTurno : 0,
+    condiciones: Object.fromEntries(CONDICIONES.map((c) => [c.key, normalizaPrep((d.condiciones as Record<string, unknown> | undefined)?.[c.key])])),
+    codigoAsistencia: txt("codigoAsistencia"),
+    firmaSupervisor: txt("firmaSupervisor"),
     nAsistentes: typeof d.nAsistentes === "number" ? d.nAsistentes : 0,
     eecc: txt("eecc"),
     nContrato: txt("nContrato"),
@@ -27,15 +33,19 @@ function normalizar(d: Record<string, unknown>): CartillaData {
     rfs: arr<string>(d.rfs),
     actividades: arr<Record<string, unknown>>(d.actividades).map((a) => ({
       descripcion: typeof a.descripcion === "string" ? a.descripcion : "",
+      codigoDocumento: typeof a.codigoDocumento === "string" ? a.codigoDocumento : "",
+      arp: normalizaPrep(a.arp),
       instructivos: normalizaPrep(a.instructivos),
       materiales: normalizaPrep(a.materiales),
       herramientas: normalizaPrep(a.herramientas),
       epp: normalizaPrep(a.epp),
+      vehiculos: normalizaPrep(a.vehiculos),
       analisis: arr<Record<string, unknown>>(a.analisis).map((x) => ({
         rf: String(x.rf ?? ""),
         riesgo: String(x.riesgo ?? ""),
         consecuencia: String(x.consecuencia ?? ""),
         controles: arr<string>(x.controles),
+        verificado: null,
       })),
     })),
     aportes: arr<{ propuesta: string; responsable: string; fecha: string | null }>(d.aportes),

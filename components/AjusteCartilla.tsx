@@ -16,7 +16,9 @@ const usarEfecto = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** Prueba combinaciones de recuadros en blanco y tamaño de letra hasta que la cartilla entre en el alto dado. */
 function ajustar(art: HTMLElement, limite: number) {
-  const cabe = () => art.offsetHeight <= limite; // offsetHeight ignora los transform de la vista previa y del proyector.
+  // Solo la hoja 1 (identificación, condiciones y actividades) debe caber en una página; la hoja 2 va aparte.
+  const hoja = art.querySelector<HTMLElement>('[data-hoja="1"]') ?? art;
+  const cabe = () => hoja.offsetHeight <= limite; // offsetHeight ignora los transform de la vista previa y del proyector.
 
   const escala = (e: number) => {
     art.style.setProperty("--e", String(e));

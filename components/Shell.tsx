@@ -10,19 +10,17 @@ export function Shell({ title, eyebrow, actions, ancho = false, children }: { ti
   const w = ancho ? "max-w-[1680px]" : "max-w-6xl";
   return (
     <div className="flex min-h-screen flex-col">
-      {esDemo() && (
-        <div className="bg-grafito px-4 py-2 text-center text-xs font-semibold text-white print:hidden">
-          Versión piloto · RIT DRT
-        </div>
-      )}
+      <div className="bg-grafito px-4 py-2 text-center text-xs font-semibold text-white print:hidden">
+        Demo corporativo · Cartilla SIGO-F-076 Rev. 00{esDemo() ? " · datos de prueba" : ""}
+      </div>
       <header className="bg-white print:hidden">
         <div className={`mx-auto flex ${w} items-center justify-between gap-4 px-4 py-3 sm:px-6`}>
           <Link href="/" className="flex items-center gap-3">
             <Image src="/logos/codelco.png" alt="Codelco" width={64} height={43} priority className="h-9 w-auto" />
             <span className="h-8 w-0.5 bg-naranjo" />
             <span className="leading-tight">
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-grafito-medio">División</span>
-              <span className="block text-base font-bold text-grafito">Radomiro Tomic</span>
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-grafito-medio">Reunión de Inicio de Turno</span>
+              <span className="block text-base font-bold text-grafito">RIT Codelco</span>
             </span>
           </Link>
           <div className="flex items-center gap-2">
@@ -56,7 +54,7 @@ export function Shell({ title, eyebrow, actions, ancho = false, children }: { ti
             </span>
           </div>
           <span>
-            Gerencia de Seguridad y Salud Ocupacional · © 2026 Codelco Chile · Uso interno ·{" "}
+            Gerencia Corporativa de Seguridad y Salud Ocupacional · © 2026 Codelco Chile · Uso interno ·{" "}
             <Link href="/admin" className="underline hover:text-naranjo-oscuro">Acceso administrador</Link>
           </span>
         </div>

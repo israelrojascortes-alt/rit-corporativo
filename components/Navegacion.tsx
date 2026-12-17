@@ -9,6 +9,7 @@ export const MENU = [
   { href: "/", label: "Inicio" },
   { href: "/rit/nueva", label: "Nueva RIT" },
   { href: "/vivo", label: "En vivo" },
+  { href: "/verificacion", label: "Verificación" },
   { href: "/panel", label: "Panel GSSO" },
   { href: "/guia", label: "Guía RF" },
   { href: "/preguntas", label: "Preguntas" },
@@ -56,7 +57,7 @@ export function PestanasMenu({ ancho }: { ancho: string }) {
 /** Barra inferior en celular: Inicio y las 4 secciones más usadas. */
 export function BarraInferior() {
   const ruta = usePathname() ?? "/";
-  const items = MENU.filter((n) => ["/", "/rit/nueva", "/vivo", "/panel", "/guia"].includes(n.href));
+  const items = MENU.filter((n) => ["/", "/rit/nueva", "/verificacion", "/panel", "/guia"].includes(n.href));
   return (
     <nav aria-label="Accesos rápidos" className="sticky bottom-0 grid grid-cols-5 border-t border-grafito-linea bg-white md:hidden print:hidden">
       {items.map((n) => (
