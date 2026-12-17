@@ -477,13 +477,13 @@ export async function guardarVerificacion(id: number, v: { por: string; obs: str
 }
 
 /** RIT recientes para la verificación en terreno: primero las pendientes. */
-export async function listarParaVerificar(dias = 7) {
+export async function listarParaVerificar(dias = 7, demo = false) {
   const rows = await (await db()).query(
     `SELECT r.id, r.fecha, r.turno, r.area, r.supervisor, r.eecc, r.centro_trabajo, r.verificado_en, r.verificado_por,
             COUNT(an.id) FILTER (WHERE an.rf <> '')::int AS filas,
             COUNT(an.id) FILTER (WHERE an.verificado = 'no')::int AS nos
        FROM rit r LEFT JOIN actividad a ON a.rit_id = r.id LEFT JOIN analisis an ON an.actividad_id = a.id
-      WHERE NOT r.demo AND NOT r.eliminada AND r.fecha >= (now() AT TIME ZONE 'America/Santiago')::date - ${Number(dias)}
+      WHERE r.demo = ${demo ? 'true' : 'false'} AND NOT r.eliminada AND r.fecha >= (now() AT TIME ZONE 'America/Santiago')::date - ${Number(dias)}
       GROUP BY r.id
       ORDER BY (r.verificado_en IS NOT NULL), r.fecha DESC, r.creado_en DESC
       LIMIT 200`,

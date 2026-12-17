@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { RF_BY_CODE, RF_NA } from "./rf";
 
-export const MAX_ACTIVIDADES_POR_TURNO = 6;
+export const MAX_ACTIVIDADES_POR_TURNO = 16;
 export type Turno = "A" | "B";
 export const MAX_ANALISIS_POR_ACTIVIDAD = 10;
 /**

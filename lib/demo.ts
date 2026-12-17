@@ -132,8 +132,9 @@ export async function generarDemo(cantidad = 150): Promise<number> {
     const ids = async (tabla: string, n: number) =>
       (await q(`SELECT nextval(pg_get_serial_sequence('${tabla}', 'id'))::int AS id FROM generate_series(1, $1)`, [n])).map((x) => Number(x.id));
     const idRit = await ids("rit", rits.length);
-    // Dos de cada tres RIT quedan con la verificación en terreno hecha.
-    const verificadas = new Set(rits.map((_, i) => i).filter(() => r() < 0.66));
+    // Las RIT antiguas casi siempre quedan verificadas; las de hoy y ayer, en su mayoría pendientes (para mostrar la verificación).
+    const ayer = new Date(hoy.getTime() - 86400000).toISOString().slice(0, 10);
+    const verificadas = new Set(rits.map((x, i) => [x, i] as const).filter(([x]) => r() < (x.fecha >= ayer ? 0.3 : 0.85)).map(([, i]) => i));
     const filasRit = rits.map((x, i) => ({
       id: idRit[i], fecha: x.fecha, turno: x.turno, centro_trabajo: x.centroTrabajo, gerencia: x.gerencia, superintendencia: x.superintendencia,
       area: x.area, supervisor: x.supervisor, n_asistentes: x.nAsistentes, eecc: x.eecc, n_contrato: x.nContrato, nombre_contrato: x.nombreContrato, rfs: x.rfs,
