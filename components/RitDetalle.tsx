@@ -74,6 +74,11 @@ export function RitDetalle({ rit, asistentes = [], historial = [] }: { rit: Rit;
               {ITEMS_PREPARACION.map((it) => (
                 <span key={it.key} className={`rounded px-2 py-0.5 text-xs font-semibold ${chip(a[it.key])}`}>
                   {it.label}: {a[it.key] ? ETIQUETA_PREP[a[it.key] as string] : "—"}
+                  {historial[0]?.requisitos[`${a.id}:${it.key}`] && (
+                    <span className={`ml-1 rounded px-1 ${historial[0].requisitos[`${a.id}:${it.key}`] === "no" ? "bg-naranjo text-white" : "bg-white text-ok"}`} title="Última verificación en terreno">
+                      terreno {historial[0].requisitos[`${a.id}:${it.key}`] === "si" ? "SÍ" : "NO"}
+                    </span>
+                  )}
                 </span>
               ))}
               {a.codigoDocumento && <span className="rounded bg-grafito-claro px-2 py-0.5 text-xs font-semibold">Código documento: {a.codigoDocumento}</span>}
@@ -133,7 +138,7 @@ export function RitDetalle({ rit, asistentes = [], historial = [] }: { rit: Rit;
             {historial.map((h, k) => (
               <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span><b>N.º {historial.length - k}</b> · {fechaHoraCL(h.creadoEn)} · {h.por}{h.obs ? <span className="text-grafito-medio"> · {h.obs}</span> : null}</span>
-                <span className={`rounded px-2 py-0.5 text-xs font-bold ${h.no ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-ok-claro text-ok"}`}>{h.si} SÍ · {h.no} NO</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-bold ${h.no || h.reqNo ? "bg-naranjo-claro text-naranjo-oscuro" : "bg-ok-claro text-ok"}`}>Requisitos {h.reqSi} SÍ · {h.reqNo} NO · Controles {h.si} SÍ · {h.no} NO</span>
               </li>
             ))}
           </ul>
