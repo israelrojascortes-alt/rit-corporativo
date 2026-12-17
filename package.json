@@ -1,8 +1,8 @@
 {
-  "name": "rit-drt",
+  "name": "rit-codelco",
   "version": "0.1.0",
   "private": true,
-  "description": "Reunión de Inicio de Turno (RIT) – GSSO División Radomiro Tomic",
+  "description": "Reunión de Inicio de Turno (RIT) – Cartilla corporativa SIGO-F-076 (demo)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
