@@ -58,6 +58,7 @@ export default async function TableroVerificacion({ searchParams }: { searchPara
     { k: "RIT verificadas", v: `${cob}%`, sub: `${num(st.ritsVerificadas)} de ${num(st.rits)}`, c: color(cob) },
     { k: "Pendientes de verificar", v: num(pendientes), alerta: pendientes > 0, href: url({ estado: "pendientes" }) },
     { k: "Verificaciones realizadas", v: num(st.verificaciones), sub: `${num(st.multiples)} RIT verificadas más de una vez` },
+    { k: "Requisitos en terreno", v: `${pct(st.reqSi, st.reqSi + st.reqNo)}%`, sub: `${num(st.reqSi)} SÍ · ${num(st.reqNo)} NO`, c: color(pct(st.reqSi, st.reqSi + st.reqNo)) },
     { k: "Controles implementados", v: `${pct(st.si, controles)}%`, sub: `${num(st.si)} SÍ de ${num(controles)} revisados`, c: color(pct(st.si, controles)) },
     { k: "Controles en NO", v: num(st.no), alerta: st.no > 0, sub: `${num(st.verificadores)} verificador${st.verificadores === 1 ? "" : "es"}` },
   ];
@@ -78,7 +79,7 @@ export default async function TableroVerificacion({ searchParams }: { searchPara
         </div>
       )}
 
-      <form className={`card mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[150px_150px_100px_1fr_1fr_1fr_150px_auto] ${esDemo ? "ring-2 ring-amber-400" : ""}`} method="get">
+      <form className={`card mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${esDemo ? "ring-2 ring-amber-400" : ""}`} method="get">
         {todoElPeriodo && <input type="hidden" name="periodo" value="todo" />}
         {esDemo && <input type="hidden" name="vista" value="demo" />}
         <label><span className="label">Desde</span><input type="date" name="desde" defaultValue={f.desde} className="input" /></label>
@@ -102,7 +103,7 @@ export default async function TableroVerificacion({ searchParams }: { searchPara
         </div>
       </form>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
         {kpis.map((k) => {
           const cuerpo = (
             <>
@@ -136,6 +137,28 @@ export default async function TableroVerificacion({ searchParams }: { searchPara
           <Cobertura filas={st.porEecc} tope={15} enlace={(e) => url({ eecc: e })} />
         </section>
       </div>
+
+      <section className="card mb-5">
+        <h2 className="section-title mb-1">Requisitos de las actividades en terreno</h2>
+        <p className="mb-3 text-xs text-grafito-medio">Revisión en terreno de los requisitos declarados en la RIT: presentes (SÍ) y no presentes (NO)</p>
+        {st.reqSi + st.reqNo === 0 ? <p className="text-sm text-grafito-medio">Aún no hay requisitos verificados.</p> : (
+          <ul className="grid gap-x-8 gap-y-1.5 md:grid-cols-2">
+            {st.porRequisito.map((r) => {
+              const t = r.si + r.no;
+              const p = pct(r.si, t);
+              return (
+                <li key={r.item} className="grid grid-cols-[minmax(0,180px)_1fr_120px] items-center gap-2 text-sm">
+                  <span className="truncate font-semibold">{r.item}</span>
+                  <span className="flex h-3 overflow-hidden rounded-sm bg-grafito-claro">
+                    {t > 0 && <><span style={{ width: `${(r.si / t) * 100}%`, background: "#2E7D32" }} /><span style={{ width: `${(r.no / t) * 100}%`, background: "#C62828" }} /></>}
+                  </span>
+                  <span className="text-right tabular-nums text-xs"><b style={{ color: color(p) }}>{t ? `${p}%` : "–"}</b> · <b className="text-[#C62828]">{r.no}</b> NO</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-[1.2fr_1fr]">
         <section className="card">
